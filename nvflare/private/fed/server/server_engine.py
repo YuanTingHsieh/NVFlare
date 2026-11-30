@@ -231,7 +231,15 @@ class ServerEngine(ServerEngineInternalSpec, StreamableEngine):
                 self.exception_run_processes.pop(job_id)
 
     def wait_for_complete(self, workspace, job_id, process):
-        process.wait()
+        while True:
+            try:
+                process.wait()
+                break
+            except TimeoutError:
+                self.logger.warning(
+                    "Job %s: completion unconfirmed; retaining runtime ownership and retrying cleanup", job_id
+                )
+                time.sleep(1.0)
         # A killed or fail-fast job process skips its own tensor offload cleanup.
         leftover = glob.escape(os.path.join(tempfile.gettempdir(), server_root_dir_prefix(workspace, job_id))) + "*"
         for root_dir in glob.glob(leftover):
@@ -454,11 +462,11 @@ class ServerEngine(ServerEngineInternalSpec, StreamableEngine):
         if job_handle is not None:
             try:
                 job_handle.terminate()
-                self.logger.debug(f"job {job_id}: terminated job handle after abort cleanup")
+                self.logger.debug(f"job {job_id}: requested job termination after abort cleanup")
             except Exception as e:
                 self.logger.error(f"job {job_id}: failed to terminate job handle: {secure_format_exception(e)}")
-        with self.lock:
-            self.run_processes.pop(job_id, None)
+        # The completion monitor retires registration only after backend settlement.
+        # A cancellation request or exception cannot authorize another run.
 
     def check_app_start_readiness(self, job_id: str) -> str:
         if job_id not in self.run_processes.keys():
