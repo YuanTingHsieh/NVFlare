@@ -6,6 +6,10 @@ This proof of concept runs one full-weight SGD step per client per round and str
 
 `job.py` completed three rounds of full-weight BF16 FedAvg with two clients on Meta Llama 3 70B in 3h 21m 35s. Each client took one SGD step per round. The server accepted all six updates, and the final checkpoint restored to 723 original tensors covering all 70,553,706,496 parameters. In each round, all 32,768 sampled output-projection values matched the calculated mean of the two client updates. The [run report](pilot-report.pdf) records the configuration, timings, and memory usage for commit `bdf729a42`.
 
+The mean loss before each round's local update rose from 3.789 to 7.709 to 15.002 on the same two prompts. The first two global updates increased loss on those prompts. The last loss measurement preceded the third global update. Whether the 0.01 learning rate with unclipped SGD caused the increase at 70B remains open.
+
+Server anonymous-memory peaks were 7.92, 10.02, and 10.95 GiB by round. The first cgroup sample in each round was 1.25, 7.89, and 10.03 GiB. The two client allocations peaked between 5.26 and 5.55 GiB across the rounds. These samples cover whole allocations, including both the parent and job processes.
+
 ## Prepare and export the job
 
 Install this branch and the PyTorch and Transformers dependencies. Stage an untied Llama safetensors checkpoint and tokenizer on shared storage. The 70B configuration targets the [Meta Llama 3 70B base checkpoint](https://huggingface.co/meta-llama/Meta-Llama-3-70B) at revision `c82494877ce7f6d7d317c56ec081328e382c72fe`.
@@ -105,11 +109,11 @@ The restored directory contains `model.safetensors`, the model config and the to
 
 Local validation used a tiny BF16 Llama checkpoint for three rounds with two simulated clients. Every saved tensor matched the mean of the two client updates, both transformer blocks changed, and Transformers loaded the restored model and produced finite logits. The Slurm job export and site configuration were checked separately.
 
-Run the CPU integration check from the repository root. It generates its own checkpoint and tokenizer.
+Run the CPU integration checks from the repository root. They generate their own checkpoints and tokenizer. The reference cases compare the local loss and every SGD-updated parameter with ordinary Transformers autograd in FP32, including a case that forces transformer block matrices to split into row tiles.
 
 ```bash
 python -m pip install -e . pytest torch 'transformers>=5,<6'
-python -m pytest -q tests/integration_test/slow/llama_streamed_full_weight_test.py
+python -m pytest -q -rs tests/integration_test/slow/llama_streamed_full_weight_test.py
 ```
 
 ## Runtime changes

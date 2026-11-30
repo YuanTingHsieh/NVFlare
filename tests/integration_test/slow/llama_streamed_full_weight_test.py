@@ -26,7 +26,14 @@ REPO = Path(__file__).resolve().parents[3]
 JOB = REPO / "examples/advanced/llm_hf/streamed_full_weight/job.py"
 
 
-def _fixture_model(directory, torch, transformers):
+def _load_job():
+    spec = importlib.util.spec_from_file_location("llama_streamed_full_weight_job", JOB)
+    job = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(job)
+    return job
+
+
+def _fixture_model(directory, torch, transformers, dtype):
     from tokenizers import Tokenizer
     from tokenizers.models import WordLevel
     from tokenizers.pre_tokenizers import Whitespace
@@ -46,7 +53,7 @@ def _fixture_model(directory, torch, transformers):
     )
     with torch.random.fork_rng(devices=[]):
         torch.manual_seed(7)
-        transformers.LlamaForCausalLM(config).to(dtype=torch.bfloat16).save_pretrained(directory)
+        transformers.LlamaForCausalLM(config).to(dtype=dtype).save_pretrained(directory)
     transformers.PreTrainedTokenizerFast(
         tokenizer_object=tokenizer, unk_token="[UNK]", bos_token="<s>", eos_token="</s>"
     ).save_pretrained(directory)
@@ -61,20 +68,69 @@ def _run_job(*args):
 
 
 @pytest.mark.usefixtures("single_threaded_torch")
+@pytest.mark.parametrize("split_block_weights", [False, True])
+def test_out_of_core_sgd_matches_transformers_autograd(tmp_path, monkeypatch, split_block_weights):
+    torch = pytest.importorskip("torch")
+    transformers = pytest.importorskip("transformers", minversion="5.0")
+    from safetensors.torch import save_file
+
+    job = _load_job()
+    base = tmp_path / "base"
+    prepared = tmp_path / "prepared"
+    # Use FP32 to compare the SGD update without rounding it to BF16 first.
+    _fixture_model(base, torch, transformers, torch.float32)
+    model = transformers.AutoModelForCausalLM.from_pretrained(
+        base, local_files_only=True, attn_implementation="eager"
+    ).eval()
+    tokenizer = transformers.AutoTokenizer.from_pretrained(base, local_files_only=True)
+    tokens = tokenizer(job.SAMPLES["site-1"], return_tensors="pt").input_ids
+    reference_loss = model(input_ids=tokens, labels=tokens).loss
+    reference_loss.backward()
+
+    if split_block_weights:
+        monkeypatch.setattr(job, "MAX_TILE_BYTES", 512)
+    index = job.prepare_checkpoint(base, prepared, model.config.vocab_size)
+    weight_map = json.loads(index.read_text())["weight_map"]
+    for layer in range(model.config.num_hidden_layers):
+        key = f"model.layers.{layer}.mlp.down_proj.weight"
+        assert (job.tile_key(key, 4) in weight_map) == split_block_weights
+        assert (key in weight_map) != split_block_weights
+    weights = {key: job.safetensors_refs(str(prepared / name))[key] for key, name in weight_map.items()}
+
+    output = tmp_path / "step"
+    output.mkdir()
+    owner = job._TempDirRef(str(output))
+    loss, updated = job.DenseStep(model.config, weights, owner, "cpu").run(tokens)
+    assert loss == pytest.approx(reference_loss.item(), abs=1e-6)
+
+    checkpoint = tmp_path / "updated.safetensors"
+    save_file({key: ref.materialize() for key, ref in updated.items()}, checkpoint)
+    _, metadata = job.checkpoint_layout(base)
+    restored = dict(job.restored_weights(metadata, checkpoint))
+    parameters = dict(model.named_parameters())
+    assert restored.keys() == parameters.keys()
+    for name, parameter in parameters.items():
+        assert parameter.grad is not None, name
+        expected = parameter.detach().add(parameter.grad, alpha=-job.LEARNING_RATE)
+        torch.testing.assert_close(restored[name], expected, atol=2e-7, rtol=1e-5, msg=name)
+
+    with torch.no_grad():
+        model.load_state_dict(restored)
+        assert model(input_ids=tokens, labels=tokens).loss.item() < reference_loss.item()
+
+
+@pytest.mark.usefixtures("single_threaded_torch")
 def test_three_round_streamed_checkpoint_matches_client_mean(tmp_path):
     torch = pytest.importorskip("torch")
     transformers = pytest.importorskip("transformers", minversion="5.0")
     from safetensors.torch import load_file
 
-    spec = importlib.util.spec_from_file_location("llama_streamed_full_weight_job", JOB)
-    job = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(job)
-
+    job = _load_job()
     base = tmp_path / "base"
     prepared = tmp_path / "prepared"
     sim = tmp_path / "sim"
     restored = tmp_path / "restored"
-    _fixture_model(base, torch, transformers)
+    _fixture_model(base, torch, transformers, torch.bfloat16)
     _run_job("prepare", base, "--workspace", prepared)
     index = prepared / "model.safetensors.index.json"
     output = _run_job("simulate", base, "--index", index, "--workspace", sim, "--rounds", 3)
