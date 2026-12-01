@@ -95,6 +95,56 @@ def test_bf16_reference_cli(tmp_path):
 
 
 @pytest.mark.usefixtures("single_threaded_torch")
+def test_learning_rate_cli_scores_padded_prompts_like_transformers(tmp_path):
+    torch = pytest.importorskip("torch")
+    transformers = pytest.importorskip("transformers", minversion="5.0")
+    base = tmp_path / "base"
+    prepared = tmp_path / "prepared"
+    _fixture_model(base, torch, transformers, torch.bfloat16)
+    _run_job("prepare", base, "--workspace", prepared)
+    result_file = tmp_path / "scores.json"
+    process = _run_example(
+        JOB.with_name("validate_learning_rate.py"),
+        "--model",
+        base,
+        "--index",
+        prepared / "model.safetensors.index.json",
+        "--workspace",
+        tmp_path,
+        "--device",
+        "cpu",
+        "--learning-rate",
+        "0.001",
+        "--expected-parameters",
+        "87840",
+        "--result",
+        result_file,
+    )
+    assert process.returncode == 0, process.stdout + process.stderr
+    result = json.loads(result_file.read_text())
+    assert result["model_parameters"] == 87_840
+    prompts = {
+        "site_1_training": _load_job().SAMPLES["site-1"],
+        "held_out_fruit": "Instruction: Name a fruit. Response: A banana is a fruit.",
+        "held_out_vegetable": "Instruction: Name a vegetable. Response: Broccoli is a vegetable.",
+    }
+    model = transformers.AutoModelForCausalLM.from_pretrained(
+        base, local_files_only=True, dtype=torch.bfloat16, attn_implementation="eager"
+    ).eval()
+    tokenizer = transformers.AutoTokenizer.from_pretrained(base, local_files_only=True)
+    assert len(set(result["prompt_token_counts"].values())) > 1
+    with torch.no_grad():
+        for name, prompt in prompts.items():
+            tokens = tokenizer(prompt, return_tensors="pt", truncation=True, max_length=64).input_ids
+            expected = model(input_ids=tokens, labels=tokens, use_cache=False).loss.item()
+            assert result["prompt_token_counts"][name] == tokens.numel()
+            assert result["loss_before"][name] == pytest.approx(expected, abs=0.001)
+    assert result["loss_after"]["site_1_training"] < result["loss_before"]["site_1_training"]
+    assert result["changed_values_first_output_tile"] > 0
+    assert not list(tmp_path.glob("weights-*"))
+
+
+@pytest.mark.usefixtures("single_threaded_torch")
 @pytest.mark.parametrize("split_block_weights", [False, True])
 def test_out_of_core_sgd_matches_transformers_autograd(tmp_path, monkeypatch, split_block_weights):
     torch = pytest.importorskip("torch")

@@ -72,6 +72,10 @@ def cleanup_active_disk_tensor_downloads(reason: str = "download aborted", root_
             consumer.cleanup(cancel_reason=reason)
 
 
+def _serialize_tensor(key: str, tensor: torch.Tensor) -> bytes:
+    return save_tensors({key: tensor.contiguous()})
+
+
 class TensorDownloadable(CacheableObject):
     """Downloadable over a dict of tensors or disk-backed lazy tensor refs."""
 
@@ -102,10 +106,10 @@ class TensorDownloadable(CacheableObject):
             raise RuntimeError(f"item {index} requested after tensors were released")
         tensor = base_obj[key]
         if not isinstance(tensor, _LazyRef):
-            return save_tensors({key: tensor})
+            return _serialize_tensor(key, tensor)
 
         reader = self._get_reader(tensor)
-        data = save_tensors({key: reader.get_tensor(tensor.key)})
+        data = _serialize_tensor(key, reader.get_tensor(tensor.key))
         if _DROP_FILE_CACHE:
             try:
                 with open(tensor.file_path, "rb") as source:
@@ -146,7 +150,7 @@ class TensorDownloadable(CacheableObject):
             if isinstance(base_obj[key], _LazyRef):
                 # Avoid retaining another tensor or serialized payload ahead of the receiver.
                 return
-            future = stream_thread_pool.submit(save_tensors, {key: base_obj[key]})
+            future = stream_thread_pool.submit(_serialize_tensor, key, base_obj[key])
             if future:
                 self._prefetch_futures[index] = future
 

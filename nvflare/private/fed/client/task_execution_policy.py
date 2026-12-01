@@ -28,6 +28,7 @@ from nvflare.fuel.utils.component_builder import ComponentBuilder
 from nvflare.fuel.utils.config_service import ConfigService
 from nvflare.job_config.task_execution import _timeout, reject_job_gpu_reservation, validate_task_resources
 from nvflare.private.fed.client.task_runtime import _prepare_docker_slurm_cj, _prepare_process_slurm_cj
+from nvflare.private.fed.task_worker.config_vars import ENV_WORKER_CONFIG_VARS
 from nvflare.private.fed.task_worker.protocol import _require_payload_limit
 from nvflare.private.fed.task_worker.supervisor import TaskSupervisorOptions
 
@@ -42,6 +43,7 @@ FORBIDDEN_ENVIRONMENT_NAMES = (
     | GPU_ENVIRONMENT_NAMES
     | {
         BOOTSTRAP_FILE_ENV_VAR,
+        ENV_WORKER_CONFIG_VARS,
         CLIENT_API_TYPE_KEY,
         "NVFLARE_CLIENT_API_CONFIG",
         "NVFLARE_CLIENT_API_CONFIG_PATH",
@@ -139,6 +141,7 @@ class TaskExecutionPolicy:
     max_payload_bytes: int | None = None
     finalization_timeout: float = 30.0
     launcher_config: dict | None = None
+    poll_read_retry_timeout: float = 30.0
 
     @classmethod
     def from_workspace(cls, workspace):
@@ -168,6 +171,7 @@ class TaskExecutionPolicy:
             "poll_interval",
             "max_payload_bytes",
             "finalization_timeout",
+            "poll_read_retry_timeout",
         }
         if set(config) - allowed:
             raise ValueError(f"unknown site task_execution settings: {sorted(set(config) - allowed)}")
@@ -178,6 +182,7 @@ class TaskExecutionPolicy:
             worker_timeout=_timeout("worker_timeout", config.get("worker_timeout")),
             settlement_timeout=config.get("settlement_timeout", 10.0),
             poll_interval=config.get("poll_interval", 0.05),
+            poll_read_retry_timeout=config.get("poll_read_retry_timeout", 30.0),
         )
         limit = config.get("max_payload_bytes")
         _require_payload_limit(limit)
@@ -209,6 +214,7 @@ class TaskExecutionPolicy:
             poll_interval=options.poll_interval,
             max_payload_bytes=limit,
             finalization_timeout=finalization_timeout,
+            poll_read_retry_timeout=options.poll_read_retry_timeout,
         )
 
     def worker_environment(self):

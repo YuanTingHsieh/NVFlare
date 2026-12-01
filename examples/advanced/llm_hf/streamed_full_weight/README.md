@@ -1,6 +1,6 @@
 # Streamed full-weight Llama FedAvg
 
-This proof of concept runs one full-weight SGD step per client per round and streams the complete BF16 model through disk-backed FedAvg.
+This proof of concept runs one full-weight SGD step per client per round and streams the complete BF16 model through disk-backed FedAvg. Numerical results for the reference comparison, checkpoint evaluations, learning-rate sweep, and earlier federated campaigns are recorded in [validation-results.json](validation-results.json).
 
 ## Three-round Slurm validation
 
@@ -19,7 +19,7 @@ A second Slurm run used the same runtime, prompts, and unclipped SGD. The only t
 | 0.01 | 3.789 | 7.709 | 15.002 |
 | 0.001 | 3.789 | 4.909 | 13.771 |
 
-The lower rate reduced the initial rise. Both runs increased mean loss on the two prompts at each measured round transition, and the cause remains unresolved. The runs validated the full-weight federated pipeline. The restored final checkpoints were scored separately, as recorded below.
+The lower rate reduced the initial rise. Both runs increased mean loss on the two prompts at each measured round transition. The single-client sweep below reproduced a harmful local update at 0.001 before averaging. The runs validated the full-weight federated pipeline. The restored final checkpoints were scored separately, as recorded below.
 
 | Peak anonymous memory across the server allocation (GiB) | Round 1 | Round 2 | Round 3 |
 | --- | ---: | ---: | ---: |
@@ -87,7 +87,7 @@ python "$example/job.py" export "$model" \
   --workspace "$work/jobs" --device cuda --rounds 3
 ```
 
-The default client SGD learning rate is 0.01. Pass `--learning-rate 0.001` to `export` or `simulate` to use the follow-up run's rate. The job passes that value to each client step.
+The default client SGD learning rate is 0.0003, the best-performing rate in the single-client sweep. Pass `--learning-rate` to `export` or `simulate` to select another rate. The job passes that value to each client step.
 
 The preparation step splits large tensors into pieces of up to 32 MiB. It hard-links shards that still contain unsplit tensors, so the original checkpoint and prepared directory must be on the same filesystem. The model, prepared index and experiment paths must be visible at the same absolute paths from the relevant processes.
 
