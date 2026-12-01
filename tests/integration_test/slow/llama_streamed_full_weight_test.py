@@ -171,9 +171,19 @@ def test_three_round_streamed_checkpoint_matches_client_mean(tmp_path):
             name.startswith(f"model.layers.{block}.") and not torch.equal(tensor, original[name])
             for name, tensor in weights.items()
         )
-    model = transformers.AutoModelForCausalLM.from_pretrained(restored, local_files_only=True, dtype=torch.bfloat16)
+    model = transformers.AutoModelForCausalLM.from_pretrained(
+        restored, local_files_only=True, dtype=torch.bfloat16, attn_implementation="eager"
+    ).eval()
     restored_tokenizer = transformers.AutoTokenizer.from_pretrained(restored, local_files_only=True)
+    prompts = [
+        restored_tokenizer(prompt, return_tensors="pt", truncation=True, max_length=64).input_ids
+        for prompt in job.SAMPLES.values()
+    ]
     with torch.no_grad():
         logits = model(**restored_tokenizer("Name a fruit.", return_tensors="pt")).logits
+        final_loss = sum(model(input_ids=tokens, labels=tokens).loss.item() for tokens in prompts) / len(prompts)
+        model.load_state_dict(original)
+        initial_loss = sum(model(input_ids=tokens, labels=tokens).loss.item() for tokens in prompts) / len(prompts)
     assert logits.shape[-1] == config.vocab_size
     assert torch.isfinite(logits).all()
+    assert final_loss < initial_loss, f"Mean prompt loss rose or stayed flat: {initial_loss:.6f} -> {final_loss:.6f}"

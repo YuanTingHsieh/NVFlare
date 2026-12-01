@@ -125,7 +125,7 @@ python "$example/job.py" restore "$model" \
 
 The restored directory contains `model.safetensors`, the model config and the tokenizer. Restoration validates tile coverage, shapes and dtypes against the base checkpoint. It needs room on disk for a second copy of the weights and uses host memory for one full parameter plus one tile at a time.
 
-Local validation used a tiny BF16 Llama checkpoint for three rounds with two simulated clients. Every saved tensor matched the mean of the two client updates, both transformer blocks changed, and Transformers loaded the restored model and produced finite logits. The Slurm job export and site configuration were checked separately.
+Local validation uses a tiny BF16 Llama checkpoint for three rounds with two simulated clients. The integration test checks the final checkpoint against the mean of the two client updates, checks for changes in both transformer blocks, and loads the restored model in Transformers. It tests that mean loss on the two training prompts is lower after restoring the final checkpoint.
 
 Run the CPU integration checks from the repository root. They generate their own checkpoints and tokenizer. The reference cases compare the local loss and every SGD-updated parameter with ordinary Transformers autograd in FP32, including a case that forces transformer block matrices to split into row tiles.
 
@@ -133,6 +133,17 @@ Run the CPU integration checks from the repository root. They generate their own
 python -m pip install -e . pytest torch 'transformers>=5,<6'
 python -m pytest -q -rs tests/integration_test/slow/llama_streamed_full_weight_test.py
 ```
+
+## Compare a pretrained BF16 step
+
+Run the reference comparison on a local untied BF16 Llama checkpoint, such as the [Meta Llama 3 8B base model](https://huggingface.co/meta-llama/Meta-Llama-3-8B). Use a GPU that fits the full reference model and its gradients, about 32 GB before activations for Llama 3 8B. The workspace must already exist on the same filesystem as the checkpoint.
+
+```bash
+python "$example/validate_bf16_reference.py" /shared/models/Meta-Llama-3-8B \
+  --workspace /shared/experiments/llama3-8b --device cuda --learning-rate 0.001
+```
+
+Both implementations take one plain SGD step on the same synthetic prompt in BF16. The script measures loss before and after each step with the same token sequence. It also reports the L2 distance between the candidate and reference weight updates divided by the L2 norm of the reference update, across all parameters. This measures agreement on the update itself.
 
 ## Runtime changes
 
