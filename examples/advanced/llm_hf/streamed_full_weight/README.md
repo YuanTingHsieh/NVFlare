@@ -19,7 +19,14 @@ A second Slurm run used the same runtime, prompts, and unclipped SGD. The only t
 | 0.01 | 3.789 | 7.709 | 15.002 |
 | 0.001 | 3.789 | 4.909 | 13.771 |
 
-The lower rate reduced the rise in loss on the two prompts, and loss still climbed sharply after the second global update. The [run report](pilot-report.pdf#page=4) includes the per-process memory measurements. Server job anonymous RSS peaked at 8.21, 10.34, and 11.56 GiB across the rounds. The server parent stayed below 0.44 GiB. Most observed growth occurred during checkpoint distribution and client uploads.
+The lower rate reduced the initial rise. Both runs increased mean loss on the two prompts at each measured round transition, and the cause remains unresolved. The runs validated the full-weight federated pipeline. Neither run evaluated the checkpoint after the final update or measured loss on held-out data.
+
+| Peak anonymous memory across the server allocation (GiB) | Round 1 | Round 2 | Round 3 |
+| --- | ---: | ---: | ---: |
+| 0.01 | 7.92 | 10.02 | 10.95 |
+| 0.001 | 8.61 | 10.75 | 11.96 |
+
+On the same allocation-wide measure, the follow-up peaked about 0.7–1.0 GiB higher per round. In that run the server job's anonymous RSS peaked at 8.21, 10.34, and 11.56 GiB. Its first samples in rounds 2 and 3 were 8.19 and 10.65 GiB, close to the preceding peaks. The server parent stayed below 0.44 GiB. Most growth occurred during checkpoint distribution and client uploads. The cause of the retained memory and whether it levels off beyond three rounds remain unknown. See the [run report](pilot-report.pdf#page=4).
 
 ## Prepare and export the job
 
