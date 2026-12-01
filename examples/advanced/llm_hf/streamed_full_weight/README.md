@@ -6,9 +6,20 @@ This proof of concept runs one full-weight SGD step per client per round and str
 
 `job.py` completed three rounds of full-weight BF16 FedAvg with two clients on Meta Llama 3 70B in 3h 21m 35s. Each client took one SGD step per round. The server accepted all six updates, and the final checkpoint restored to 723 original tensors covering all 70,553,706,496 parameters. In each round, all 32,768 sampled output-projection values matched the calculated mean of the two client updates. The [run report](pilot-report.pdf) records the configuration, timings, and memory usage for commit `bdf729a42`.
 
-The mean loss before each round's local update rose from 3.789 to 7.709 to 15.002 on the same two prompts. The first two global updates increased loss on those prompts. The last loss measurement preceded the third global update. Whether the 0.01 learning rate with unclipped SGD caused the increase at 70B remains open.
+At the baseline learning rate of 0.01, mean loss before each round's local update rose from 3.789 to 7.709 to 15.002 on the same two prompts. The first two global updates increased loss on those prompts. The last loss measurement preceded the third global update.
 
 Server anonymous-memory peaks were 7.92, 10.02, and 10.95 GiB by round. The first cgroup sample in each round was 1.25, 7.89, and 10.03 GiB. The two client allocations peaked between 5.26 and 5.55 GiB across the rounds. These samples cover whole allocations, including both the parent and job processes.
+
+## Learning-rate follow-up
+
+A second Slurm run used the same runtime, prompts, and unclipped SGD. The only trainer change was setting `LEARNING_RATE = 0.001` in the exported `job.py`. All three rounds completed in 3h 19m 27s, and the final 70B checkpoint restored to 723 tensors.
+
+| Learning rate | Before round 1 | Before round 2 | Before round 3 |
+| --- | ---: | ---: | ---: |
+| 0.01 | 3.789 | 7.709 | 15.002 |
+| 0.001 | 3.789 | 4.909 | 13.771 |
+
+The lower rate reduced the rise in loss on the two prompts, and loss still climbed sharply after the second global update. The [run report](pilot-report.pdf#page=4) includes the per-process memory measurements. Server job anonymous RSS peaked at 8.21, 10.34, and 11.56 GiB across the rounds. The server parent stayed below 0.44 GiB. Most observed growth occurred during checkpoint distribution and client uploads.
 
 ## Prepare and export the job
 
