@@ -12,8 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Bounded ownership of test subprocesses, including detached descendants."""
-
 """Measure RSS while one receiver completes a lazy tensor stream ahead of another."""
 
 import gc
@@ -33,7 +31,7 @@ def memory():
     fields = {}
     for line in Path("/proc/self/status").read_text().splitlines():
         key, _, value = line.partition(":")
-        if key in ("VmRSS", "RssAnon"):
+        if key in ("VmRSS", "VmHWM", "RssAnon"):
             fields[key] = int(value.split()[0]) * 1024
     return fields
 

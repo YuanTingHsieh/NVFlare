@@ -177,7 +177,8 @@ def test_out_of_core_sgd_matches_transformers_autograd(tmp_path, monkeypatch, sp
     output = tmp_path / "step"
     output.mkdir()
     owner = job._TempDirRef(str(output))
-    loss, updated = job.DenseStep(model.config, weights, owner, "cpu").run(tokens)
+    learning_rate = 0.01
+    loss, updated = job.DenseStep(model.config, weights, owner, "cpu", learning_rate=learning_rate).run(tokens)
     assert loss == pytest.approx(reference_loss.item(), abs=1e-6)
 
     checkpoint = tmp_path / "updated.safetensors"
@@ -188,7 +189,7 @@ def test_out_of_core_sgd_matches_transformers_autograd(tmp_path, monkeypatch, sp
     assert restored.keys() == parameters.keys()
     for name, parameter in parameters.items():
         assert parameter.grad is not None, name
-        expected = parameter.detach().add(parameter.grad, alpha=-job.LEARNING_RATE)
+        expected = parameter.detach().add(parameter.grad, alpha=-learning_rate)
         torch.testing.assert_close(restored[name], expected, atol=2e-7, rtol=1e-5, msg=name)
 
     with torch.no_grad():
@@ -278,7 +279,7 @@ def test_lazy_tensor_stream_rss_stays_below_model_size(tmp_path):
     logical_bytes = measurement["logical_bytes"]
     assert logical_bytes == 2 * 1024**3
     for sample in measurement["samples"]:
-        growth = sample["VmRSS"] - measurement["baseline"]["VmRSS"]
+        growth = sample["VmHWM"] - measurement["baseline"]["VmRSS"]
         assert growth < logical_bytes // 2, sample
     completed = [row for row in measurement["samples"] if row["phase"] == "both_receivers_complete"]
     assert completed[-1]["RssAnon"] - completed[0]["RssAnon"] < 256 * 1024**2, completed
