@@ -19,7 +19,7 @@ A second Slurm run used the same runtime, prompts, and unclipped SGD. The only t
 | 0.01 | 3.789 | 7.709 | 15.002 |
 | 0.001 | 3.789 | 4.909 | 13.771 |
 
-The lower rate reduced the initial rise. Both runs increased mean loss on the two prompts at each measured round transition, and the cause remains unresolved. The runs validated the full-weight federated pipeline. Neither run evaluated the checkpoint after the final update or measured loss on held-out data.
+The lower rate reduced the initial rise. Both runs increased mean loss on the two prompts at each measured round transition, and the cause remains unresolved. The runs validated the full-weight federated pipeline. The restored final checkpoints were scored separately, as recorded below.
 
 | Peak anonymous memory across the server allocation (GiB) | Round 1 | Round 2 | Round 3 |
 | --- | ---: | ---: | ---: |
@@ -27,6 +27,46 @@ The lower rate reduced the initial rise. Both runs increased mean loss on the tw
 | 0.001 | 8.61 | 10.75 | 11.96 |
 
 On the same allocation-wide measure, the follow-up peaked about 0.7–1.0 GiB higher per round. In that run the server job's anonymous RSS peaked at 8.21, 10.34, and 11.56 GiB. Its first samples in rounds 2 and 3 were 8.19 and 10.65 GiB, close to the preceding peaks. The server parent stayed below 0.44 GiB. Most growth occurred during checkpoint distribution and client uploads. The cause of the retained memory and whether it levels off beyond three rounds remain unknown. See the [run report](pilot-report.pdf#page=4).
+
+## Pretrained reference and final checkpoint evaluation
+
+The pretrained Llama 3 8B BF16 reference run compared all 8,030,261,248 parameters at a learning rate of 0.001 on one 15-token prompt. Both implementations started at loss 4.028. After one step the streamed loss was 3.539 and the Transformers loss was 3.604. The relative L2 difference between their weight updates was 4.76%.
+
+Standard Transformers separately evaluated the base Llama 3 70B checkpoint and both restored three-round outputs. Each column below is the mean loss over two prompts.
+
+| Checkpoint | Training prompts | Held-out synthetic prompts |
+| --- | ---: | ---: |
+| Base model | 3.789 | 3.859 |
+| Final at 0.01 | 21.675 | 23.824 |
+| Final at 0.001 | 8.556 | 8.695 |
+
+At 0.001, measured training loss fell from 13.771 before round 3 to 8.556 after it. Both final checkpoints scored worse than the base model on both prompt sets.
+
+## Single-client 70B learning-rate sweep
+
+Four independent trials started from the same 70,553,706,496-parameter BF16 base checkpoint. Each trial used the committed `DenseStep` implementation for one plain SGD step on the site-1 prompt, followed by immediate loss evaluation. The held-out scores use two separate synthetic prompts about a banana and broccoli. Training loss before the step was 3.710 and mean held-out loss was 3.858 for every trial.
+
+| Learning rate | Training loss after step | Mean held-out loss after step |
+| --- | ---: | ---: |
+| 0.001 | 7.007 | 6.733 |
+| 0.0003 | 2.862 | 3.073 |
+| 0.0001 | 3.284 | 3.481 |
+| 0.00003 | 3.610 | 3.786 |
+
+The three smaller rates lowered loss on every scored prompt. At 0.001 the local update increased loss before any federated averaging. The largest decrease in this sweep occurred at 0.0003. Multi-round federated improvement at that rate remains unverified.
+
+The four trials ran concurrently on four NVIDIA GB300 GPUs, with one GPU per trial, and completed in 17m 48s. Each SGD step took about 9m 03s and peaked at 2.78 GB of GPU memory reserved. Process peak RSS ranged from 1.89 to 1.98 GiB, including scoring. These measurements cover this single-client experiment.
+
+Run one trial with the same prepared index used by the federated job. Repeat with a new result filename for each learning rate. The script deletes its temporary updated weights after scoring and writes measurements to the result JSON.
+
+```bash
+python "$example/validate_learning_rate.py" \
+  --model "$model" --index "$work/prepared/model.safetensors.index.json" \
+  --workspace "$work" --learning-rate 0.0003 --device cuda \
+  --expected-parameters 70553706496 --result "$work/trial-0.0003.json"
+```
+
+The scorer loads one transformer block at a time. The scoring batch contains the training prompt and two right-padded held-out prompts, with padding excluded from the loss. It was checked against Transformers on the generated BF16 fixture. See pages 5 and 6 of the [run report](pilot-report.pdf#page=5) for the reference comparison, final checkpoint losses, and sweep.
 
 ## Prepare and export the job
 
