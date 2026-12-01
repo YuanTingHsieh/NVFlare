@@ -47,6 +47,8 @@ python "$example/job.py" export "$model" \
   --workspace "$work/jobs" --device cuda --rounds 3
 ```
 
+The default client SGD learning rate is 0.01. Pass `--learning-rate 0.001` to `export` or `simulate` to use the follow-up run's rate. The job passes that value to each client step.
+
 The preparation step splits large tensors into pieces of up to 32 MiB. It hard-links shards that still contain unsplit tensors, so the original checkpoint and prepared directory must be on the same filesystem. The model, prepared index and experiment paths must be visible at the same absolute paths from the relevant processes.
 
 The exported job is `$work/jobs/llama-streamed-full-weight-smoke`. Submit that folder with the admin client from a provisioned NVFlare deployment:
@@ -143,7 +145,7 @@ python "$example/validate_bf16_reference.py" /shared/models/Meta-Llama-3-8B \
   --workspace /shared/experiments/llama3-8b --device cuda --learning-rate 0.001
 ```
 
-Both implementations take one plain SGD step on the same synthetic prompt in BF16. The script measures loss before and after each step with the same token sequence. It also reports the L2 distance between the candidate and reference weight updates divided by the L2 norm of the reference update, across all parameters. This measures agreement on the update itself.
+Both implementations take one plain SGD step on the same synthetic prompt in BF16. The script measures loss before and after each step with the same token sequence. It also reports the L2 distance between the candidate and reference weight updates divided by the L2 norm of the reference update, across all parameters. The command exits with status 1 if the absolute loss difference exceeds 0.01 before the step or 0.10 after the step, or if the relative update error exceeds 10%. These thresholds allow for BF16 rounding and differences in reduction order. The CPU integration suite exercises this CLI on its generated BF16 checkpoint.
 
 ## Runtime changes
 

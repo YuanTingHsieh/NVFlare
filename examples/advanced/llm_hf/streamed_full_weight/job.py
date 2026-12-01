@@ -301,7 +301,7 @@ class DenseStep:
         return loss.item(), self.updated
 
 
-def train_client(model_dir, device, scratch):
+def train_client(model_dir, device, scratch, learning_rate):
     import nvflare.client as flare
     from nvflare.apis.fl_constant import FLMetaKey
 
@@ -320,7 +320,7 @@ def train_client(model_dir, device, scratch):
         raise RuntimeError("The dense pilot expected all task tensors to remain on disk")
     # Streaming can continue after send returns. The references own the output directory.
     output = _TempDirRef(tempfile.mkdtemp(prefix="dense-step-", dir=scratch))
-    loss, weights = DenseStep(config, incoming.params, output, device).run(tokens)
+    loss, weights = DenseStep(config, incoming.params, output, device, learning_rate=learning_rate).run(tokens)
     count = sum(math.prod(ref.get_metadata().shape) for ref in weights.values())
     flare.send(
         flare.FLModel(
@@ -336,6 +336,7 @@ def train_client(model_dir, device, scratch):
         "site": site,
         "round": current_round,
         "loss": loss,
+        "learning_rate": learning_rate,
         "weight_parameters": count,
         "lazy_input_tensors": lazy_input_count,
         "slurm_job_id": os.environ.get("SLURM_JOB_ID"),
@@ -361,6 +362,8 @@ def configure_job(args):
             str(args.model_dir),
             "--device",
             args.device,
+            "--learning-rate",
+            str(args.learning_rate),
             "--workspace",
             str(args.workspace.parent),
         ],
@@ -404,11 +407,14 @@ def main():
     )
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
     parser.add_argument("--rounds", type=int, default=1)
+    parser.add_argument("--learning-rate", type=float, default=LEARNING_RATE, help="SGD learning rate for client steps")
     parser.add_argument("--gpus-per-node", type=int, default=1)
     parser.add_argument("--time", default="00:45:00", help="Slurm time limit for each worker allocation")
     args = parser.parse_args()
     if args.rounds < 1 or args.gpus_per_node < 1:
         parser.error("--rounds and --gpus-per-node must be positive")
+    if not math.isfinite(args.learning_rate) or args.learning_rate <= 0:
+        parser.error("--learning-rate must be finite and positive")
     config = AutoConfig.from_pretrained(args.model_dir, local_files_only=True)
     if config.model_type != "llama" or config.tie_word_embeddings:
         parser.error("Provide an untied Llama checkpoint")
@@ -420,7 +426,7 @@ def main():
         restore_checkpoint(args.model_dir, args.checkpoint, args.workspace, config)
         print(args.workspace)
     elif args.action == "train":
-        train_client(args.model_dir, args.device, args.workspace)
+        train_client(args.model_dir, args.device, args.workspace, args.learning_rate)
     else:
         if not args.index or not args.index.is_file():
             parser.error("--index must reference the prepared safetensors index")

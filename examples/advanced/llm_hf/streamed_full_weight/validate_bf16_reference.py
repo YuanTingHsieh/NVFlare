@@ -101,6 +101,18 @@ def validate(model_dir, workspace, device, learning_rate):
     }
 
 
+def comparison_checks(result):
+    checks = {}
+    for stage, limit in (("loss_before", 0.01), ("loss_after", 0.10)):
+        losses = result[stage]
+        checks[f"{stage}_absolute_error"] = (abs(losses["streamed"] - losses["transformers"]), limit)
+    checks["relative_l2_error_of_sgd_update"] = (result["relative_l2_error_of_sgd_update"], 0.10)
+    return {
+        name: {"value": value, "limit": limit, "passed": math.isfinite(value) and 0 <= value <= limit}
+        for name, (value, limit) in checks.items()
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("model_dir", type=Path)
@@ -112,8 +124,11 @@ def main():
         parser.error("--learning-rate must be finite and positive")
     with tempfile.TemporaryDirectory(prefix="llama-bf16-reference-", dir=args.workspace) as tmp:
         result = validate(args.model_dir, Path(tmp), args.device, args.learning_rate)
+    result["checks"] = comparison_checks(result)
+    result["passed"] = all(check["passed"] for check in result["checks"].values())
     print(json.dumps(result, indent=2), flush=True)
+    return 0 if result["passed"] else 1
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

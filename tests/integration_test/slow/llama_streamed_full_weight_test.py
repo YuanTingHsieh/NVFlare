@@ -59,12 +59,39 @@ def _fixture_model(directory, torch, transformers, dtype):
     ).save_pretrained(directory)
 
 
-def _run_job(*args):
+def _run_example(script, *args):
     env = {**os.environ, "OMP_NUM_THREADS": "1", "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
     env.pop("NVFLARE_DENSE_DISK_TASK_TENSORS", None)
-    result = run_owned_process([sys.executable, str(JOB), *map(str, args)], cwd=REPO, env=env)
+    return run_owned_process([sys.executable, str(script), *map(str, args)], cwd=REPO, env=env)
+
+
+def _run_job(*args):
+    result = _run_example(JOB, *args)
     assert result.returncode == 0, result.stdout + result.stderr
     return result.stdout
+
+
+@pytest.mark.usefixtures("single_threaded_torch")
+def test_bf16_reference_cli(tmp_path):
+    torch = pytest.importorskip("torch")
+    transformers = pytest.importorskip("transformers", minversion="5.0")
+    base = tmp_path / "base"
+    _fixture_model(base, torch, transformers, torch.bfloat16)
+    script = JOB.with_name("validate_bf16_reference.py")
+
+    process = _run_example(script, base, "--workspace", tmp_path, "--device", "cpu")
+    assert process.returncode == 0, process.stdout + process.stderr
+    result = json.loads(process.stdout)
+    assert result["passed"]
+    assert result["parameters_compared"] == 87_840
+    assert set(result["checks"]) == {
+        "loss_before_absolute_error",
+        "loss_after_absolute_error",
+        "relative_l2_error_of_sgd_update",
+    }
+    assert all(check["passed"] for check in result["checks"].values())
+    assert result["loss_after"]["streamed"] < result["loss_before"]["streamed"]
+    assert result["loss_after"]["transformers"] < result["loss_before"]["transformers"]
 
 
 @pytest.mark.usefixtures("single_threaded_torch")
@@ -133,7 +160,10 @@ def test_three_round_streamed_checkpoint_matches_client_mean(tmp_path):
     _fixture_model(base, torch, transformers, torch.bfloat16)
     _run_job("prepare", base, "--workspace", prepared)
     index = prepared / "model.safetensors.index.json"
-    output = _run_job("simulate", base, "--index", index, "--workspace", sim, "--rounds", 3)
+    learning_rate = 0.005
+    output = _run_job(
+        "simulate", base, "--index", index, "--workspace", sim, "--rounds", 3, "--learning-rate", learning_rate
+    )
     assert output.count("Aggregated 2/2 results") == 3, output
     (checkpoint,) = sim.rglob("FL_global_model.safetensors")
 
@@ -150,7 +180,7 @@ def test_three_round_streamed_checkpoint_matches_client_mean(tmp_path):
             step_output.mkdir()
             owner = job._TempDirRef(str(step_output))
             tokens = tokenizer(prompt, return_tensors="pt", truncation=True, max_length=64).input_ids
-            _, refs = job.DenseStep(config, expected, owner, "cpu").run(tokens)
+            _, refs = job.DenseStep(config, expected, owner, "cpu", learning_rate=learning_rate).run(tokens)
             updates.append({key: ref.materialize() for key, ref in refs.items()})
         expected = {key: (updates[0][key] + updates[1][key]) / 2 for key in expected}
 
