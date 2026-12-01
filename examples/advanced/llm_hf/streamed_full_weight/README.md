@@ -176,6 +176,8 @@ python -m pip install -e . pytest torch 'transformers>=5,<6'
 python -m pytest -q -rs tests/integration_test/slow/llama_streamed_full_weight_test.py
 ```
 
+The slow suite also includes a Linux RSS regression that sends a logical 2 GiB model to two receivers progressing at different speeds for four rounds. It checks that the sender's RSS growth stays below 1 GiB and retained anonymous memory grows by less than 256 MiB between the first and last round. This checks the tensor serialization and disk-consumer path. Network transport and the full server process have separate memory behavior.
+
 The pre-merge workflow selects this slow test file in its `streamed-llama-tests` job with CPU PyTorch and Transformers 5. The job also runs the tensor downloader, lazy-reference, task-artifact, and stream-future unit suites.
 
 ## Compare a pretrained BF16 step
@@ -193,4 +195,4 @@ Both implementations take one plain SGD step on the same synthetic prompt in BF1
 
 NVFlare already provides task execution, disk-backed FedAvg, and disk-backed tensor streaming. The pilot changes carried in this branch avoid read-ahead during checkpoint header scans, keep verified task artifacts as lazy references, advise the kernel to drop cached streaming pages, and release settled stream task handles. The two environment variables are process-level pilot switches. The page-cache switch is read when the streaming module loads, so set it only on the server for this example. The example uses internal lazy-tensor types and is tied to this branch.
 
-`job.py` uses the Process coordinator support from [PR #5771](https://github.com/NVIDIA/NVFlare/pull/5771). The [earlier one-round job and runtime wheel](pilot/README.md) are packaged separately.
+`job.py` uses the Process coordinator support from [PR #5771](https://github.com/NVIDIA/NVFlare/pull/5771). The earlier one-round job and runtime wheel are available in the [archived pilot commit](https://github.com/YuanTingHsieh/NVFlare/tree/6c3d72ee1405b5afcda9a32252cfb90ce84ea78d/examples/advanced/llm_hf/streamed_full_weight/pilot).

@@ -267,3 +267,18 @@ def test_three_round_streamed_checkpoint_matches_client_mean(tmp_path):
     assert logits.shape[-1] == config.vocab_size
     assert torch.isfinite(logits).all()
     assert final_loss < initial_loss, f"Mean prompt loss rose or stayed flat: {initial_loss:.6f} -> {final_loss:.6f}"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="RSS outcome check reads Linux procfs")
+def test_lazy_tensor_stream_rss_stays_below_model_size(tmp_path):
+    pytest.importorskip("torch")
+    result = _run_example(REPO / "tests/tensor_stream_memory_probe.py", tmp_path / "stream")
+    assert result.returncode == 0, result.stdout + result.stderr
+    measurement = json.loads(result.stdout)
+    logical_bytes = measurement["logical_bytes"]
+    assert logical_bytes == 2 * 1024**3
+    for sample in measurement["samples"]:
+        growth = sample["VmRSS"] - measurement["baseline"]["VmRSS"]
+        assert growth < logical_bytes // 2, sample
+    completed = [row for row in measurement["samples"] if row["phase"] == "both_receivers_complete"]
+    assert completed[-1]["RssAnon"] - completed[0]["RssAnon"] < 256 * 1024**2, completed

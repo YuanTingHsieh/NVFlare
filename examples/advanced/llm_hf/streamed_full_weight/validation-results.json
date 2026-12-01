@@ -425,5 +425,250 @@
       },
       "seen_commit": "bdf729a42219efb48bce4ed34a5107b947e83620"
     }
+  },
+  "tensor_memory_component_probes": {
+    "concurrent_component_probe": {
+      "0": {
+        "description": "Eight rounds of two concurrent serializer-to-disk-consumer transfers, 2 GiB per receiver per round",
+        "network_transport": false,
+        "samples": [
+          {
+            "phase": "initial",
+            "VmRSS": 577425408,
+            "RssAnon": 339046400,
+            "RssFile": 238379008,
+            "python_traced_bytes": 70697
+          },
+          {
+            "phase": "round_complete",
+            "round": 1,
+            "VmRSS": 628989952,
+            "RssAnon": 390234112,
+            "RssFile": 238755840,
+            "python_traced_bytes": 111349
+          },
+          {
+            "phase": "round_complete",
+            "round": 2,
+            "VmRSS": 629006336,
+            "RssAnon": 390250496,
+            "RssFile": 238755840,
+            "python_traced_bytes": 126810
+          },
+          {
+            "phase": "round_complete",
+            "round": 3,
+            "VmRSS": 629018624,
+            "RssAnon": 390262784,
+            "RssFile": 238755840,
+            "python_traced_bytes": 135586
+          },
+          {
+            "phase": "round_complete",
+            "round": 4,
+            "VmRSS": 629026816,
+            "RssAnon": 390270976,
+            "RssFile": 238755840,
+            "python_traced_bytes": 142801
+          },
+          {
+            "phase": "round_complete",
+            "round": 5,
+            "VmRSS": 629035008,
+            "RssAnon": 390279168,
+            "RssFile": 238755840,
+            "python_traced_bytes": 150142
+          },
+          {
+            "phase": "round_complete",
+            "round": 6,
+            "VmRSS": 629047296,
+            "RssAnon": 390291456,
+            "RssFile": 238755840,
+            "python_traced_bytes": 157572
+          },
+          {
+            "phase": "round_complete",
+            "round": 7,
+            "VmRSS": 629055488,
+            "RssAnon": 390299648,
+            "RssFile": 238755840,
+            "python_traced_bytes": 163166
+          },
+          {
+            "phase": "round_complete",
+            "round": 8,
+            "VmRSS": 629055488,
+            "RssAnon": 390299648,
+            "RssFile": 238755840,
+            "python_traced_bytes": 166498
+          },
+          {
+            "phase": "workers_closed",
+            "VmRSS": 629047296,
+            "RssAnon": 390291456,
+            "RssFile": 238755840,
+            "python_traced_bytes": 163846
+          },
+          {
+            "phase": "after_malloc_trim",
+            "trim_return": 1,
+            "VmRSS": 608342016,
+            "RssAnon": 369586176,
+            "RssFile": 238755840,
+            "python_traced_bytes": 164311
+          }
+        ]
+      },
+      "1": {
+        "description": "Eight rounds of two concurrent serializer-to-disk-consumer transfers, 2 GiB per receiver per round",
+        "network_transport": false,
+        "samples": [
+          {
+            "phase": "initial",
+            "VmRSS": 571826176,
+            "RssAnon": 333492224,
+            "RssFile": 238333952,
+            "python_traced_bytes": 73112
+          },
+          {
+            "phase": "round_complete",
+            "round": 1,
+            "VmRSS": 574312448,
+            "RssAnon": 335601664,
+            "RssFile": 238710784,
+            "python_traced_bytes": 103984
+          },
+          {
+            "phase": "round_complete",
+            "round": 2,
+            "VmRSS": 574373888,
+            "RssAnon": 335663104,
+            "RssFile": 238710784,
+            "python_traced_bytes": 113836
+          },
+          {
+            "phase": "round_complete",
+            "round": 3,
+            "VmRSS": 574521344,
+            "RssAnon": 335810560,
+            "RssFile": 238710784,
+            "python_traced_bytes": 120134
+          },
+          {
+            "phase": "round_complete",
+            "round": 4,
+            "VmRSS": 574525440,
+            "RssAnon": 335814656,
+            "RssFile": 238710784,
+            "python_traced_bytes": 126223
+          },
+          {
+            "phase": "round_complete",
+            "round": 5,
+            "VmRSS": 574529536,
+            "RssAnon": 335818752,
+            "RssFile": 238710784,
+            "python_traced_bytes": 129540
+          },
+          {
+            "phase": "round_complete",
+            "round": 6,
+            "VmRSS": 574402560,
+            "RssAnon": 335691776,
+            "RssFile": 238710784,
+            "python_traced_bytes": 134594
+          },
+          {
+            "phase": "round_complete",
+            "round": 7,
+            "VmRSS": 574406656,
+            "RssAnon": 335695872,
+            "RssFile": 238710784,
+            "python_traced_bytes": 142943
+          },
+          {
+            "phase": "round_complete",
+            "round": 8,
+            "VmRSS": 574410752,
+            "RssAnon": 335699968,
+            "RssFile": 238710784,
+            "python_traced_bytes": 148076
+          },
+          {
+            "phase": "workers_closed",
+            "VmRSS": 574402560,
+            "RssAnon": 335691776,
+            "RssFile": 238710784,
+            "python_traced_bytes": 145613
+          },
+          {
+            "phase": "after_malloc_trim",
+            "trim_return": 1,
+            "VmRSS": 573566976,
+            "RssAnon": 334856192,
+            "RssFile": 238710784,
+            "python_traced_bytes": 146033
+          }
+        ]
+      }
+    },
+    "skewed_receivers_rss_regression": {
+      "logical_bytes": 2147483648,
+      "baseline": {
+        "VmRSS": 571846656,
+        "RssAnon": 333377536
+      },
+      "samples": [
+        {
+          "phase": "fast_receiver_complete",
+          "round": 1,
+          "VmRSS": 572477440,
+          "RssAnon": 333631488
+        },
+        {
+          "phase": "both_receivers_complete",
+          "round": 1,
+          "VmRSS": 572506112,
+          "RssAnon": 333660160
+        },
+        {
+          "phase": "fast_receiver_complete",
+          "round": 2,
+          "VmRSS": 572514304,
+          "RssAnon": 333668352
+        },
+        {
+          "phase": "both_receivers_complete",
+          "round": 2,
+          "VmRSS": 572522496,
+          "RssAnon": 333676544
+        },
+        {
+          "phase": "fast_receiver_complete",
+          "round": 3,
+          "VmRSS": 572530688,
+          "RssAnon": 333684736
+        },
+        {
+          "phase": "both_receivers_complete",
+          "round": 3,
+          "VmRSS": 572542976,
+          "RssAnon": 333697024
+        },
+        {
+          "phase": "fast_receiver_complete",
+          "round": 4,
+          "VmRSS": 572542976,
+          "RssAnon": 333697024
+        },
+        {
+          "phase": "both_receivers_complete",
+          "round": 4,
+          "VmRSS": 572542976,
+          "RssAnon": 333697024
+        }
+      ]
+    }
   }
 }
