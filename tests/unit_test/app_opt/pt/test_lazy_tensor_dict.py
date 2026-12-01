@@ -13,7 +13,9 @@
 # limitations under the License.
 
 import copy
+import json
 import os
+import struct
 import tempfile
 
 import pytest
@@ -30,6 +32,59 @@ from nvflare.app_opt.pt.lazy_tensor_dict import (
     tensor_metadata,
     write_safetensors,
 )
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [
+        b"",
+        b"\x08",
+        struct.pack("<Q", 0),
+        struct.pack("<Q", 64) + b"{}",
+        struct.pack("<Q", 1) + b"{",
+        struct.pack("<Q", 2) + b"[]",
+    ],
+)
+def test_safetensors_refs_rejects_malformed_file_headers(tmp_path, contents):
+    path = tmp_path / "invalid.safetensors"
+    path.write_bytes(contents)
+    with pytest.raises(ValueError, match="safetensors"):
+        safetensors_refs(str(path))
+
+
+def test_safetensors_refs_rejects_header_over_format_limit(tmp_path):
+    path = tmp_path / "oversized-header.safetensors"
+    size = lazy_tensor_dict._MAX_HEADER_SIZE + 1
+    with path.open("wb") as stream:
+        stream.write(struct.pack("<Q", size))
+        stream.truncate(8 + size)
+    with pytest.raises(ValueError, match="header size"):
+        safetensors_refs(str(path))
+
+
+@pytest.mark.parametrize(
+    "offsets,payload_size",
+    [
+        ([[-1, 4]], 4),
+        ([[1, 4]], 4),
+        ([[0, 5]], 4),
+        ([[0, -1]], 4),
+        ([[0, 2], [1, 4]], 4),
+        ([[0, 1], [2, 4]], 4),
+        ([[0, 3]], 4),
+        ([], 4),
+    ],
+)
+def test_safetensors_refs_rejects_invalid_data_offsets(tmp_path, offsets, payload_size):
+    header = {
+        f"tensor_{index}": {"dtype": "U8", "shape": [max(0, end - start)], "data_offsets": [start, end]}
+        for index, (start, end) in enumerate(offsets)
+    }
+    encoded = json.dumps(header).encode("utf-8")
+    path = tmp_path / "invalid-offsets.safetensors"
+    path.write_bytes(struct.pack("<Q", len(encoded)) + encoded + bytes(payload_size))
+    with pytest.raises(ValueError, match="data offsets|data size"):
+        safetensors_refs(str(path))
 
 
 @pytest.fixture

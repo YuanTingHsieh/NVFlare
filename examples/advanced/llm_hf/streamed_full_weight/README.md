@@ -176,6 +176,8 @@ python -m pip install -e . pytest torch 'transformers>=5,<6'
 python -m pytest -q -rs tests/integration_test/slow/llama_streamed_full_weight_test.py
 ```
 
+The pre-merge workflow selects this slow test file in its `streamed-llama-tests` job with CPU PyTorch and Transformers 5. The job also runs the tensor downloader, lazy-reference, task-artifact, and stream-future unit suites.
+
 ## Compare a pretrained BF16 step
 
 Run the reference comparison on a local untied BF16 Llama checkpoint, such as the [Meta Llama 3 8B base model](https://huggingface.co/meta-llama/Meta-Llama-3-8B). Use a GPU that fits the full reference model and its gradients, about 32 GB before activations for Llama 3 8B. The workspace must already exist on the same filesystem as the checkpoint.
