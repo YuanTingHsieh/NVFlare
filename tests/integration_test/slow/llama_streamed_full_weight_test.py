@@ -95,6 +95,54 @@ def test_bf16_reference_cli(tmp_path):
 
 
 @pytest.mark.usefixtures("single_threaded_torch")
+def test_three_step_reference_keeps_transformers_trajectory(tmp_path, monkeypatch):
+    torch = pytest.importorskip("torch")
+    transformers = pytest.importorskip("transformers", minversion="5.0")
+    base = tmp_path / "base"
+    _fixture_model(base, torch, transformers, torch.bfloat16)
+    result_path = tmp_path / "result.json"
+    script = JOB.with_name("validate_bf16_reference.py")
+    process = _run_example(
+        script, base, "--workspace", tmp_path, "--device", "cpu", "--steps", 3, "--result", result_path
+    )
+    assert process.returncode == 0, process.stdout + process.stderr
+    result = json.loads(result_path.read_text())
+    assert result["passed"] and result["steps"] == 3
+    assert [row["step"] for row in result["trajectory"]] == [1, 2, 3]
+    model = transformers.AutoModelForCausalLM.from_pretrained(
+        base, local_files_only=True, dtype=torch.bfloat16, attn_implementation="eager"
+    ).eval()
+    tokenizer = transformers.AutoTokenizer.from_pretrained(base, local_files_only=True)
+    tokens = tokenizer(_load_job().SAMPLES["site-1"], return_tensors="pt").input_ids
+    optimizer = torch.optim.SGD(model.parameters(), lr=0.001, foreach=False)
+    for row in result["trajectory"]:
+        loss = model(input_ids=tokens, labels=tokens, use_cache=False).loss
+        assert row["loss_before"]["transformers"] == pytest.approx(loss.item(), abs=1e-7)
+        loss.backward()
+        optimizer.step()
+        optimizer.zero_grad(set_to_none=True)
+        with torch.no_grad():
+            after = model(input_ids=tokens, labels=tokens, use_cache=False).loss.item()
+        assert row["loss_after"]["transformers"] == pytest.approx(after, abs=1e-7)
+        assert row["parameters_compared"] == 87_840
+    assert not list(tmp_path.glob("llama-bf16-reference-*"))
+
+    # A distinct candidate must never replace reference parameters during comparison.
+    from types import SimpleNamespace
+
+    monkeypatch.syspath_prepend(str(JOB.parent))
+    spec = importlib.util.spec_from_file_location("llama_reference", script)
+    reference = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(reference)
+    probe = torch.nn.Linear(2, 2, bias=False, dtype=torch.bfloat16)
+    probe.weight.data.fill_(1)
+    original = {"weight": SimpleNamespace(materialize=lambda: torch.zeros(2, 2, dtype=torch.bfloat16))}
+    updated = {"weight": SimpleNamespace(materialize=lambda: torch.full((2, 2), 2, dtype=torch.bfloat16))}
+    reference.compare_updates(probe, SimpleNamespace(tiles={}), original, updated)
+    assert torch.equal(probe.weight, torch.ones_like(probe.weight))
+
+
+@pytest.mark.usefixtures("single_threaded_torch")
 def test_learning_rate_cli_scores_padded_prompts_like_transformers(tmp_path):
     torch = pytest.importorskip("torch")
     transformers = pytest.importorskip("transformers", minversion="5.0")
