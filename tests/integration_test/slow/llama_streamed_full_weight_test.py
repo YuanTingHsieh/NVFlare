@@ -143,7 +143,8 @@ def test_three_step_reference_keeps_transformers_trajectory(tmp_path, monkeypatc
 
 
 @pytest.mark.usefixtures("single_threaded_torch")
-def test_learning_rate_cli_scores_padded_prompts_like_transformers(tmp_path):
+@pytest.mark.parametrize("steps", [1, 3])
+def test_learning_rate_cli_scores_padded_prompts_like_transformers(tmp_path, steps):
     torch = pytest.importorskip("torch")
     transformers = pytest.importorskip("transformers", minversion="5.0")
     base = tmp_path / "base"
@@ -163,6 +164,8 @@ def test_learning_rate_cli_scores_padded_prompts_like_transformers(tmp_path):
         "cpu",
         "--learning-rate",
         "0.001",
+        "--steps",
+        steps,
         "--expected-parameters",
         "87840",
         "--result",
@@ -171,6 +174,10 @@ def test_learning_rate_cli_scores_padded_prompts_like_transformers(tmp_path):
     assert process.returncode == 0, process.stdout + process.stderr
     result = json.loads(result_file.read_text())
     assert result["model_parameters"] == 87_840
+    assert result["steps"] == steps
+    assert [row["step"] for row in result["trajectory"]] == list(range(1, steps + 1))
+    for row in result["trajectory"]:
+        assert row["loss_after"]["site_1_training"] < row["loss_before"]["site_1_training"]
     prompts = {
         "site_1_training": _load_job().SAMPLES["site-1"],
         "held_out_fruit": "Instruction: Name a fruit. Response: A banana is a fruit.",

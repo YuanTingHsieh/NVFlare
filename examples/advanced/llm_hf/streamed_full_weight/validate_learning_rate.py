@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Run and score one independent SGD trial on a tiled Llama checkpoint."""
+"""Run and score consecutive single-client SGD steps on a tiled Llama checkpoint."""
 
 import argparse
 import json
@@ -90,42 +90,70 @@ def trial(args):
     starting = time.monotonic()
     before = score(config, params, tokens, lengths, args.device)
     before_seconds = time.monotonic() - starting
-    if args.device == "cuda":
-        torch.cuda.reset_peak_memory_stats()
-
+    trajectory = []
+    current = params
     with tempfile.TemporaryDirectory(prefix="weights-", dir=args.workspace) as temp:
-        print(json.dumps({"phase": "train", "learning_rate": args.learning_rate}), flush=True)
-        starting = time.monotonic()
-        trainer = DenseStep(config, params, _TempDirRef(temp), args.device, learning_rate=args.learning_rate)
-        step_loss, updated = trainer.run(training_tokens)
-        step_seconds = time.monotonic() - starting
-        train_memory = torch.cuda.max_memory_reserved() if args.device == "cuda" else None
-        if abs(step_loss - before[0]) > 0.02:
-            raise ValueError(f"Training and scoring loss disagree before the update: {step_loss} vs {before[0]}")
-        head_key = tile_key(HEAD, 0)
-        changed_head_sample = (params[head_key].materialize() != updated[head_key].materialize()).count_nonzero().item()
-        print(json.dumps({"phase": "score_updated", "learning_rate": args.learning_rate}), flush=True)
-        starting = time.monotonic()
-        after = score(config, updated, tokens, lengths, args.device)
-        after_seconds = time.monotonic() - starting
-        del updated, trainer
-
-    if not all(map(math.isfinite, [step_loss, *before, *after])):
-        raise ValueError("Non-finite loss in sweep trial")
+        previous = before
+        for number in range(1, args.steps + 1):
+            output = Path(temp) / f"step-{number}"
+            output.mkdir()
+            if args.device == "cuda":
+                torch.cuda.reset_peak_memory_stats()
+            print(json.dumps({"phase": "train", "step": number, "learning_rate": args.learning_rate}), flush=True)
+            starting = time.monotonic()
+            trainer = DenseStep(
+                config, current, _TempDirRef(str(output)), args.device, learning_rate=args.learning_rate
+            )
+            step_loss, updated = trainer.run(training_tokens)
+            step_seconds = time.monotonic() - starting
+            train_memory = torch.cuda.max_memory_reserved() if args.device == "cuda" else None
+            if abs(step_loss - previous[0]) > 0.02:
+                raise ValueError(f"Training and scoring loss disagree before the update: {step_loss} vs {previous[0]}")
+            head_key = tile_key(HEAD, 0)
+            changed_head_sample = (
+                (current[head_key].materialize() != updated[head_key].materialize()).count_nonzero().item()
+            )
+            print(json.dumps({"phase": "score_updated", "step": number}), flush=True)
+            starting = time.monotonic()
+            after = score(config, updated, tokens, lengths, args.device)
+            after_seconds = time.monotonic() - starting
+            if not all(map(math.isfinite, [step_loss, *previous, *after])):
+                raise ValueError("Non-finite loss in trial")
+            record = {
+                "step": number,
+                "loss_before": dict(zip(prompts, previous)),
+                "training_step_loss_before": step_loss,
+                "loss_after": dict(zip(prompts, after)),
+                "changed_values_first_output_tile": changed_head_sample,
+                "train_cuda_peak_reserved_bytes": train_memory,
+                "elapsed_seconds": {"train": step_seconds, "score_updated": after_seconds},
+            }
+            trajectory.append(record)
+            print(json.dumps({"event": "dense_trial_step", **record}), flush=True)
+            current = updated
+            previous = after
+        del updated, trainer, current
     rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     return {
         "model_parameters": count,
         "weight_pieces": len(params),
         "device": torch.cuda.get_device_name() if args.device == "cuda" else "cpu",
         "learning_rate": args.learning_rate,
+        "steps": args.steps,
+        "trajectory": trajectory,
         "prompt_token_counts": dict(zip(prompts, lengths.tolist())),
         "loss_before": dict(zip(prompts, before)),
-        "training_step_loss_before": step_loss,
+        "training_step_loss_before": trajectory[0]["training_step_loss_before"],
         "loss_after": dict(zip(prompts, after)),
-        "changed_values_first_output_tile": changed_head_sample,
-        "train_cuda_peak_reserved_bytes": train_memory,
+        "changed_values_first_output_tile": trajectory[-1]["changed_values_first_output_tile"],
+        "train_cuda_peak_reserved_bytes": (
+            max(row["train_cuda_peak_reserved_bytes"] for row in trajectory) if args.device == "cuda" else None
+        ),
         "process_peak_rss_bytes": rss if sys.platform == "darwin" else rss * 1024,
-        "elapsed_seconds": {"score_base": before_seconds, "train": step_seconds, "score_updated": after_seconds},
+        "elapsed_seconds": {
+            "score_base": before_seconds,
+            **{key: sum(row["elapsed_seconds"][key] for row in trajectory) for key in ("train", "score_updated")},
+        },
     }
 
 
@@ -135,6 +163,7 @@ def main():
     parser.add_argument("--index", type=Path, required=True)
     parser.add_argument("--workspace", type=Path, required=True)
     parser.add_argument("--learning-rate", type=float, required=True)
+    parser.add_argument("--steps", type=int, default=1)
     parser.add_argument("--expected-parameters", type=int)
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     parser.add_argument("--gpu", type=int, default=0)
@@ -142,6 +171,8 @@ def main():
     args = parser.parse_args()
     if not math.isfinite(args.learning_rate) or args.learning_rate <= 0:
         parser.error("--learning-rate must be finite and positive")
+    if args.steps < 1:
+        parser.error("--steps must be positive")
     result = trial(args)
     pending = args.result.with_suffix(".tmp")
     pending.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
