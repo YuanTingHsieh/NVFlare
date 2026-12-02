@@ -53,7 +53,7 @@ Four independent trials started from the same 70,553,706,496-parameter BF16 base
 | 0.0001 | 3.284 | 3.481 |
 | 0.00003 | 3.610 | 3.786 |
 
-The three smaller rates lowered loss on every scored prompt. At 0.001 the local update increased loss before any federated averaging. The largest decrease in this sweep occurred at 0.0003. Multi-round federated improvement at that rate remains unverified.
+The three smaller rates lowered loss on every scored prompt. At 0.001 the local update increased loss before any federated averaging. The largest first-step decrease occurred at 0.0003, but the live three-round federation has reported pre-update mean losses of 3.789, 2.941 and 6.708. Its final checkpoint still needs evaluation. A more conservative 0.0001 follow-up is being prepared.
 
 The four trials ran concurrently on four NVIDIA GB300 GPUs, with one GPU per trial, and completed in 17m 48s. Each SGD step took about 9m 03s and peaked at 2.78 GB of GPU memory reserved. Process peak RSS ranged from 1.89 to 1.98 GiB, including scoring. These measurements cover this single-client experiment.
 
@@ -87,7 +87,7 @@ python "$example/job.py" export "$model" \
   --workspace "$work/jobs" --device cuda --rounds 3
 ```
 
-The default client SGD learning rate is 0.0003, the best-performing rate in the single-client sweep. Pass `--learning-rate` to `export` or `simulate` to select another rate. The job passes that value to each client step.
+The default client SGD learning rate is 0.0001. It lowered loss in the single-client sweep and is the conservative follow-up to the unstable 0.0003 multi-round trajectory. Pass `--learning-rate` to `export` or `simulate` to select another rate. The job passes that value to each client step.
 
 The preparation step splits large tensors into pieces of up to 32 MiB. It hard-links shards that still contain unsplit tensors, so the original checkpoint and prepared directory must be on the same filesystem. The model, prepared index and experiment paths must be visible at the same absolute paths from the relevant processes.
 

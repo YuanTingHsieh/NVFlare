@@ -45,7 +45,7 @@ HEAD = "lm_head.weight"
 NORM = "model.norm.weight"
 ROW_CHUNK = 1024
 MAX_TILE_BYTES = 32 * 1024**2
-LEARNING_RATE = 0.0003
+LEARNING_RATE = 0.0001
 JOB_NAME = "llama-streamed-full-weight-smoke"
 SAMPLES = {
     "site-1": "Instruction: Name a fruit. Response: An apple is a fruit.",
