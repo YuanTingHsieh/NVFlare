@@ -21,6 +21,7 @@ import os
 import resource
 import sys
 import tempfile
+import time
 from functools import partial
 from pathlib import Path
 
@@ -175,6 +176,15 @@ class DenseStep:
         self.gradient_squared_norm = 0.0
         self.gradient_norm = None
         self.gradient_clip_scale = 1.0
+        self.changed_weight_values = 0
+        self.gradient_bytes_written = 0
+        self.gradient_bytes_read = 0
+        self.staged_weight_bytes_read = 0
+        self.weight_bytes_written = 0
+        self.live_gradient_file_bytes = 0
+        self.output_file_bytes = 0
+        self.peak_output_file_bytes = 0
+        self.timings = {}
         self.updated = {}
         self.tiles = {}
         for key in sorted(params):
@@ -189,11 +199,18 @@ class DenseStep:
             value = value.materialize()
         return value.to(self.device)
 
-    def write(self, key, weight):
+    def write(self, key, weight, original=None):
         if key in self.updated:
             raise ValueError(f"Unexpected second update for {key}")
+        if original is not None:
+            self.changed_weight_values += torch.count_nonzero(weight != original).item()
         path = Path(self.output.path) / f"{key}.safetensors"
         save_file({key: weight.detach().cpu().contiguous()}, path)
+        self.weight_bytes_written += weight.numel() * weight.element_size()
+        self.output_file_bytes += path.stat().st_size
+        self.peak_output_file_bytes = max(
+            self.peak_output_file_bytes, self.output_file_bytes + self.live_gradient_file_bytes
+        )
         self.updated.update(safetensors_refs(str(path), self.output))
 
     def apply_gradient(self, keys, parameter):
@@ -221,6 +238,11 @@ class DenseStep:
             value = gradient if len(keys) == 1 else gradient[start:end]
             path = Path(self.output.path) / f"gradient-{key}.safetensors"
             save_file({key: value.detach().cpu().contiguous()}, path)
+            self.gradient_bytes_written += value.numel() * value.element_size()
+            self.live_gradient_file_bytes += path.stat().st_size
+            self.peak_output_file_bytes = max(
+                self.peak_output_file_bytes, self.output_file_bytes + self.live_gradient_file_bytes
+            )
             self.gradients.update(safetensors_refs(str(path), self.output))
 
     @torch.no_grad()
@@ -231,9 +253,13 @@ class DenseStep:
         self.gradient_clip_scale = min(1.0, self.max_grad_norm / (self.gradient_norm + 1e-6))
         for key, reference in self.gradients.items():
             gradient = reference.materialize().to(self.device)
+            self.gradient_bytes_read += reference.nbytes
             if self.gradient_clip_scale < 1:
                 gradient.mul_(self.gradient_clip_scale)
-            self.write(key, self.weight(key).add(gradient, alpha=-self.learning_rate))
+            original = self.weight(key)
+            self.staged_weight_bytes_read += original.numel() * original.element_size()
+            self.write(key, original.add(gradient, alpha=-self.learning_rate), original=original)
+            self.live_gradient_file_bytes -= Path(reference.file_path).stat().st_size
             os.unlink(reference.file_path)
         self.gradients.clear()
 
@@ -315,6 +341,7 @@ class DenseStep:
                 self.stage_gradient((key,), grad)
 
     def run(self, tokens):
+        started = time.perf_counter()
         starts = set(((tokens // ROW_CHUNK) * ROW_CHUNK).unique().tolist())
         embedding = self.embedding(tokens, starts)
         length = tokens.shape[1]
@@ -333,10 +360,16 @@ class DenseStep:
         loss = F.cross_entropy(logits.flatten(0, 1), tokens[:, 1:].flatten())
         if not math.isfinite(loss.item()):
             raise RuntimeError("The dense training loss was non-finite")
+        self.timings["forward_seconds"] = time.perf_counter() - started
+        backward_started = time.perf_counter()
         loss.backward()
         self.update_embeddings(tokens, starts, embedding.grad)
+        self.timings["backward_and_gradient_staging_seconds"] = time.perf_counter() - backward_started
         if self.max_grad_norm is not None:
+            apply_started = time.perf_counter()
             self.apply_staged_gradients()
+            self.timings["clipped_update_seconds"] = time.perf_counter() - apply_started
+        self.timings["total_step_seconds"] = time.perf_counter() - started
         if self.updated.keys() != self.params.keys():
             raise ValueError(f"Unexpected set of updated keys: {self.updated.keys() ^ self.params.keys()}")
         return loss.item(), self.updated
@@ -384,6 +417,15 @@ def train_client(model_dir, device, scratch, learning_rate, max_grad_norm=None):
         "max_grad_norm": max_grad_norm,
         "gradient_norm": trainer.gradient_norm,
         "gradient_clip_scale": trainer.gradient_clip_scale,
+        "changed_weight_values": trainer.changed_weight_values if max_grad_norm is not None else None,
+        "timings": trainer.timings,
+        "logical_io_bytes": {
+            "gradient_write": trainer.gradient_bytes_written,
+            "gradient_read": trainer.gradient_bytes_read,
+            "weights_read_during_clipped_update": trainer.staged_weight_bytes_read,
+            "weight_write": trainer.weight_bytes_written,
+        },
+        "peak_step_output_file_bytes": trainer.peak_output_file_bytes,
         "weight_parameters": count,
         "lazy_input_tensors": lazy_input_count,
         "slurm_job_id": os.environ.get("SLURM_JOB_ID"),

@@ -253,10 +253,19 @@ def test_out_of_core_sgd_matches_transformers_autograd(tmp_path, monkeypatch, sp
     restored = dict(job.restored_weights(metadata, checkpoint))
     parameters = dict(model.named_parameters())
     assert restored.keys() == parameters.keys()
+    changed_values = 0
     for name, parameter in parameters.items():
         assert parameter.grad is not None, name
         expected = parameter.detach().add(parameter.grad, alpha=-learning_rate)
         torch.testing.assert_close(restored[name], expected, atol=2e-7, rtol=1e-5, msg=name)
+        changed_values += torch.count_nonzero(restored[name] != parameter.detach()).item()
+    if max_grad_norm is not None:
+        assert step.changed_weight_values == changed_values > 0
+        assert step.gradient_bytes_written == step.gradient_bytes_read == step.staged_weight_bytes_read
+        assert step.live_gradient_file_bytes == 0
+        assert step.output_file_bytes == sum(path.stat().st_size for path in output.glob("*.safetensors"))
+        assert step.peak_output_file_bytes >= step.output_file_bytes
+        assert step.timings["total_step_seconds"] >= step.timings["clipped_update_seconds"] > 0
 
     with torch.no_grad():
         model.load_state_dict(restored)
