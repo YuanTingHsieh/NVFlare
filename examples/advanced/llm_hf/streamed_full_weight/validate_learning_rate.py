@@ -102,7 +102,12 @@ def trial(args):
             print(json.dumps({"phase": "train", "step": number, "learning_rate": args.learning_rate}), flush=True)
             starting = time.monotonic()
             trainer = DenseStep(
-                config, current, _TempDirRef(str(output)), args.device, learning_rate=args.learning_rate
+                config,
+                current,
+                _TempDirRef(str(output)),
+                args.device,
+                learning_rate=args.learning_rate,
+                max_grad_norm=args.max_grad_norm,
             )
             step_loss, updated = trainer.run(training_tokens)
             step_seconds = time.monotonic() - starting
@@ -123,6 +128,8 @@ def trial(args):
                 "step": number,
                 "loss_before": dict(zip(prompts, previous)),
                 "training_step_loss_before": step_loss,
+                "gradient_norm": trainer.gradient_norm,
+                "gradient_clip_scale": trainer.gradient_clip_scale,
                 "loss_after": dict(zip(prompts, after)),
                 "changed_values_first_output_tile": changed_head_sample,
                 "train_cuda_peak_reserved_bytes": train_memory,
@@ -139,6 +146,7 @@ def trial(args):
         "weight_pieces": len(params),
         "device": torch.cuda.get_device_name() if args.device == "cuda" else "cpu",
         "learning_rate": args.learning_rate,
+        "max_grad_norm": args.max_grad_norm,
         "steps": args.steps,
         "trajectory": trajectory,
         "prompt_token_counts": dict(zip(prompts, lengths.tolist())),
@@ -164,6 +172,7 @@ def main():
     parser.add_argument("--workspace", type=Path, required=True)
     parser.add_argument("--learning-rate", type=float, required=True)
     parser.add_argument("--steps", type=int, default=1)
+    parser.add_argument("--max-grad-norm", type=float)
     parser.add_argument("--expected-parameters", type=int)
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     parser.add_argument("--gpu", type=int, default=0)
@@ -173,6 +182,8 @@ def main():
         parser.error("--learning-rate must be finite and positive")
     if args.steps < 1:
         parser.error("--steps must be positive")
+    if args.max_grad_norm is not None and (not math.isfinite(args.max_grad_norm) or args.max_grad_norm <= 0):
+        parser.error("--max-grad-norm must be finite and positive")
     result = trial(args)
     pending = args.result.with_suffix(".tmp")
     pending.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")

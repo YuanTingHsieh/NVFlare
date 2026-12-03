@@ -201,7 +201,8 @@ def test_learning_rate_cli_scores_padded_prompts_like_transformers(tmp_path, ste
 
 @pytest.mark.usefixtures("single_threaded_torch")
 @pytest.mark.parametrize("split_block_weights", [False, True])
-def test_out_of_core_sgd_matches_transformers_autograd(tmp_path, monkeypatch, split_block_weights):
+@pytest.mark.parametrize("max_grad_norm", [None, 0.1])
+def test_out_of_core_sgd_matches_transformers_autograd(tmp_path, monkeypatch, split_block_weights, max_grad_norm):
     torch = pytest.importorskip("torch")
     transformers = pytest.importorskip("transformers", minversion="5.0")
     from safetensors.torch import save_file
@@ -218,6 +219,11 @@ def test_out_of_core_sgd_matches_transformers_autograd(tmp_path, monkeypatch, sp
     tokens = tokenizer(job.SAMPLES["site-1"], return_tensors="pt").input_ids
     reference_loss = model(input_ids=tokens, labels=tokens).loss
     reference_loss.backward()
+    gradient_norm = sum(parameter.grad.float().norm().item() ** 2 for parameter in model.parameters()) ** 0.5
+    if max_grad_norm is not None:
+        with torch.no_grad():
+            for parameter in model.parameters():
+                parameter.grad.mul_(min(1.0, max_grad_norm / (gradient_norm + 1e-6)))
 
     if split_block_weights:
         monkeypatch.setattr(job, "MAX_TILE_BYTES", 512)
@@ -233,8 +239,13 @@ def test_out_of_core_sgd_matches_transformers_autograd(tmp_path, monkeypatch, sp
     output.mkdir()
     owner = job._TempDirRef(str(output))
     learning_rate = 0.01
-    loss, updated = job.DenseStep(model.config, weights, owner, "cpu", learning_rate=learning_rate).run(tokens)
+    step = job.DenseStep(model.config, weights, owner, "cpu", learning_rate=learning_rate, max_grad_norm=max_grad_norm)
+    loss, updated = step.run(tokens)
     assert loss == pytest.approx(reference_loss.item(), abs=1e-6)
+    if max_grad_norm is not None:
+        assert step.gradient_norm == pytest.approx(gradient_norm, rel=1e-5)
+        assert step.gradient_clip_scale < 1
+        assert not list(output.glob("gradient-*.safetensors"))
 
     checkpoint = tmp_path / "updated.safetensors"
     save_file({key: ref.materialize() for key, ref in updated.items()}, checkpoint)
@@ -253,7 +264,8 @@ def test_out_of_core_sgd_matches_transformers_autograd(tmp_path, monkeypatch, sp
 
 
 @pytest.mark.usefixtures("single_threaded_torch")
-def test_three_round_streamed_checkpoint_matches_client_mean(tmp_path):
+@pytest.mark.parametrize("max_grad_norm", [None, 1.0])
+def test_three_round_streamed_checkpoint_matches_client_mean(tmp_path, max_grad_norm):
     torch = pytest.importorskip("torch")
     transformers = pytest.importorskip("transformers", minversion="5.0")
     from safetensors.torch import load_file
@@ -268,7 +280,17 @@ def test_three_round_streamed_checkpoint_matches_client_mean(tmp_path):
     index = prepared / "model.safetensors.index.json"
     learning_rate = 0.005
     output = _run_job(
-        "simulate", base, "--index", index, "--workspace", sim, "--rounds", 3, "--learning-rate", learning_rate
+        "simulate",
+        base,
+        "--index",
+        index,
+        "--workspace",
+        sim,
+        "--rounds",
+        3,
+        "--learning-rate",
+        learning_rate,
+        *(["--max-grad-norm", max_grad_norm] if max_grad_norm is not None else ["--no-gradient-clipping"]),
     )
     assert output.count("Aggregated 2/2 results") == 3, output
     (checkpoint,) = sim.rglob("FL_global_model.safetensors")
@@ -286,7 +308,9 @@ def test_three_round_streamed_checkpoint_matches_client_mean(tmp_path):
             step_output.mkdir()
             owner = job._TempDirRef(str(step_output))
             tokens = tokenizer(prompt, return_tensors="pt", truncation=True, max_length=64).input_ids
-            _, refs = job.DenseStep(config, expected, owner, "cpu", learning_rate=learning_rate).run(tokens)
+            _, refs = job.DenseStep(
+                config, expected, owner, "cpu", learning_rate=learning_rate, max_grad_norm=max_grad_norm
+            ).run(tokens)
             updates.append({key: ref.materialize() for key, ref in refs.items()})
         expected = {key: (updates[0][key] + updates[1][key]) / 2 for key in expected}
 

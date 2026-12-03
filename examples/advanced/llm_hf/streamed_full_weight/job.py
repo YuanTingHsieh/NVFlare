@@ -46,6 +46,7 @@ NORM = "model.norm.weight"
 ROW_CHUNK = 1024
 MAX_TILE_BYTES = 32 * 1024**2
 LEARNING_RATE = 0.00003
+MAX_GRAD_NORM = 10.0
 JOB_NAME = "llama-streamed-full-weight-smoke"
 SAMPLES = {
     "site-1": "Instruction: Name a fruit. Response: An apple is a fruit.",
@@ -161,7 +162,7 @@ def restore_checkpoint(model_dir, checkpoint, destination, config):
 
 
 class DenseStep:
-    def __init__(self, config, params, output, device, learning_rate=LEARNING_RATE):
+    def __init__(self, config, params, output, device, learning_rate=LEARNING_RATE, max_grad_norm=None):
         if config.tie_word_embeddings:
             raise ValueError("The dense step requires separate input embeddings and output weights")
         self.config = config
@@ -169,6 +170,11 @@ class DenseStep:
         self.output = output
         self.device = torch.device(device)
         self.learning_rate = learning_rate
+        self.max_grad_norm = max_grad_norm
+        self.gradients = {}
+        self.gradient_squared_norm = 0.0
+        self.gradient_norm = None
+        self.gradient_clip_scale = 1.0
         self.updated = {}
         self.tiles = {}
         for key in sorted(params):
@@ -193,13 +199,43 @@ class DenseStep:
     def apply_gradient(self, keys, parameter):
         # The checkpoint still uses the original weights for input gradients.
         with torch.no_grad():
-            if len(keys) == 1:
+            if self.max_grad_norm is not None:
+                self.stage_gradient(keys, parameter.grad)
+            elif len(keys) == 1:
                 self.write(keys[0], parameter.add(parameter.grad, alpha=-self.learning_rate))
             else:
                 starts = [int(key.rsplit(".", 1)[1]) for key in keys]
                 for key, start, end in zip(keys, starts, starts[1:] + [parameter.shape[0]]):
                     self.write(key, parameter[start:end].add(parameter.grad[start:end], alpha=-self.learning_rate))
             parameter.grad = None
+
+    @torch.no_grad()
+    def stage_gradient(self, keys, gradient):
+        # Keep raw gradients on disk until the whole-model norm is known.
+        # A per-block norm would implement a different clipping algorithm.
+        self.gradient_squared_norm += gradient.float().norm().item() ** 2
+        starts = [int(key.rsplit(".", 1)[1]) for key in keys] if len(keys) > 1 else [0]
+        for key, start, end in zip(keys, starts, starts[1:] + [gradient.shape[0]]):
+            if key in self.gradients:
+                raise ValueError(f"Unexpected second gradient for {key}")
+            value = gradient if len(keys) == 1 else gradient[start:end]
+            path = Path(self.output.path) / f"gradient-{key}.safetensors"
+            save_file({key: value.detach().cpu().contiguous()}, path)
+            self.gradients.update(safetensors_refs(str(path), self.output))
+
+    @torch.no_grad()
+    def apply_staged_gradients(self):
+        self.gradient_norm = math.sqrt(self.gradient_squared_norm)
+        if not math.isfinite(self.gradient_norm):
+            raise RuntimeError("The global gradient norm was non-finite")
+        self.gradient_clip_scale = min(1.0, self.max_grad_norm / (self.gradient_norm + 1e-6))
+        for key, reference in self.gradients.items():
+            gradient = reference.materialize().to(self.device)
+            if self.gradient_clip_scale < 1:
+                gradient.mul_(self.gradient_clip_scale)
+            self.write(key, self.weight(key).add(gradient, alpha=-self.learning_rate))
+            os.unlink(reference.file_path)
+        self.gradients.clear()
 
     def module_weights(self, module, prefix):
         weights = {}
@@ -273,7 +309,10 @@ class DenseStep:
             mask = (tokens >= start) & (tokens < start + ROW_CHUNK)
             grad = torch.zeros_like(weight)
             grad.index_add_(0, tokens[mask] - start, hidden_grad[mask])
-            self.write(key, weight.add(grad, alpha=-self.learning_rate))
+            if self.max_grad_norm is None:
+                self.write(key, weight.add(grad, alpha=-self.learning_rate))
+            else:
+                self.stage_gradient((key,), grad)
 
     def run(self, tokens):
         starts = set(((tokens // ROW_CHUNK) * ROW_CHUNK).unique().tolist())
@@ -296,12 +335,14 @@ class DenseStep:
             raise RuntimeError("The dense training loss was non-finite")
         loss.backward()
         self.update_embeddings(tokens, starts, embedding.grad)
+        if self.max_grad_norm is not None:
+            self.apply_staged_gradients()
         if self.updated.keys() != self.params.keys():
             raise ValueError(f"Unexpected set of updated keys: {self.updated.keys() ^ self.params.keys()}")
         return loss.item(), self.updated
 
 
-def train_client(model_dir, device, scratch, learning_rate):
+def train_client(model_dir, device, scratch, learning_rate, max_grad_norm=None):
     import nvflare.client as flare
     from nvflare.apis.fl_constant import FLMetaKey
 
@@ -320,7 +361,10 @@ def train_client(model_dir, device, scratch, learning_rate):
         raise RuntimeError("The dense pilot expected all task tensors to remain on disk")
     # Streaming can continue after send returns. The references own the output directory.
     output = _TempDirRef(tempfile.mkdtemp(prefix="dense-step-", dir=scratch))
-    loss, weights = DenseStep(config, incoming.params, output, device, learning_rate=learning_rate).run(tokens)
+    trainer = DenseStep(
+        config, incoming.params, output, device, learning_rate=learning_rate, max_grad_norm=max_grad_norm
+    )
+    loss, weights = trainer.run(tokens)
     count = sum(math.prod(ref.get_metadata().shape) for ref in weights.values())
     flare.send(
         flare.FLModel(
@@ -337,6 +381,9 @@ def train_client(model_dir, device, scratch, learning_rate):
         "round": current_round,
         "loss": loss,
         "learning_rate": learning_rate,
+        "max_grad_norm": max_grad_norm,
+        "gradient_norm": trainer.gradient_norm,
+        "gradient_clip_scale": trainer.gradient_clip_scale,
         "weight_parameters": count,
         "lazy_input_tensors": lazy_input_count,
         "slurm_job_id": os.environ.get("SLURM_JOB_ID"),
@@ -366,13 +413,18 @@ def configure_job(args):
             str(args.learning_rate),
             "--workspace",
             str(args.workspace.parent),
+            *(
+                ["--max-grad-norm", str(args.max_grad_norm)]
+                if args.max_grad_norm is not None
+                else ["--no-gradient-clipping"]
+            ),
         ],
         initial_ckpt=str(args.index),
         enable_disk_aggregation=True,
         execution_lifetime="task" if args.action == "export" else "job",
         key_metric="",
     )
-    recipe.add_client_config({"submit_task_result_timeout": 2700})
+    recipe.add_client_config({"submit_task_result_timeout": 7200 if args.max_grad_norm is not None else 2700})
     if args.action == "export":
         set_recipe_meta(
             recipe,
@@ -408,13 +460,19 @@ def main():
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument("--learning-rate", type=float, default=LEARNING_RATE, help="SGD learning rate for client steps")
+    parser.add_argument(
+        "--max-grad-norm", type=float, default=MAX_GRAD_NORM, help="Global L2 gradient clipping, staged through disk"
+    )
+    parser.add_argument("--no-gradient-clipping", dest="max_grad_norm", action="store_const", const=None)
     parser.add_argument("--gpus-per-node", type=int, default=1)
-    parser.add_argument("--time", default="00:45:00", help="Slurm time limit for each worker allocation")
+    parser.add_argument("--time", default="01:30:00", help="Slurm time limit for each worker allocation")
     args = parser.parse_args()
     if args.rounds < 1 or args.gpus_per_node < 1:
         parser.error("--rounds and --gpus-per-node must be positive")
     if not math.isfinite(args.learning_rate) or args.learning_rate <= 0:
         parser.error("--learning-rate must be finite and positive")
+    if args.max_grad_norm is not None and (not math.isfinite(args.max_grad_norm) or args.max_grad_norm <= 0):
+        parser.error("--max-grad-norm must be finite and positive")
     config = AutoConfig.from_pretrained(args.model_dir, local_files_only=True)
     if config.model_type != "llama" or config.tie_word_embeddings:
         parser.error("Provide an untied Llama checkpoint")
@@ -426,7 +484,7 @@ def main():
         restore_checkpoint(args.model_dir, args.checkpoint, args.workspace, config)
         print(args.workspace)
     elif args.action == "train":
-        train_client(args.model_dir, args.device, args.workspace, args.learning_rate)
+        train_client(args.model_dir, args.device, args.workspace, args.learning_rate, args.max_grad_norm)
     else:
         if not args.index or not args.index.is_file():
             parser.error("--index must reference the prepared safetensors index")
