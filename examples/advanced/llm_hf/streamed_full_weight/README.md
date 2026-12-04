@@ -2,7 +2,9 @@
 
 This proof of concept runs one full-weight SGD step per client per round and streams the complete BF16 model through disk-backed FedAvg. Numerical results for the reference comparison, checkpoint evaluations, learning-rate sweep, and earlier federated campaigns are recorded in [validation-results.json](validation-results.json).
 
-This is an experimental full-weight training job. Earlier unclipped federations ended above their base loss. The current candidate adds global gradient clipping at norm 10; eight ordinary-Transformers FedAvg reference rounds decreased loss at this setting. The corresponding NVFlare campaign is not yet validated. See [validation details](VALIDATION.md) for results, numerical limits, and the report.
+The pinned trainer/runtime `bd9625776` completed a two-client, four-round 70B campaign with global clipping at norm 10 and learning rate `0.00003`. Independent final training-prompt loss **fell from 3.7888 to 3.7637**. A matched four-round ablation retained only lazy task-artifact loading on main `11061cc6c`; both use the same trainer.
+
+**BF16 update limit:** only 0.00066-0.00070% of values changed per client step. The final global model differs from the base at 501,497 of 70,553,706,496 values (0.00071%). This is a narrow experiment on two short prompts, with severe update quantisation; it is not a practical fine-tuning or generalisation result. See [validation details](VALIDATION.md), [numerical evidence](validation-results.json), and [the report](pilot-report.pdf).
 
 ## Prepare and export the job
 
@@ -23,7 +25,7 @@ python "$example/job.py" export "$model" \
   --workspace "$work/jobs" --device cuda --rounds 4 --learning-rate 0.00003 --max-grad-norm 10
 ```
 
-The candidate defaults are SGD learning rate `0.00003` and global L2 gradient clipping at norm `10`. Raw gradients are staged on disk until the full-model norm is known; a second pass applies one shared clip scale before SGD and removes each gradient file after writing its updated weight. This keeps the norm global across all layers. Use `--no-gradient-clipping` to reproduce the earlier unclipped runs. Pass `--learning-rate` and `--max-grad-norm` to select explicit settings.
+The tested defaults are SGD learning rate `0.00003` and global L2 gradient clipping at norm `10`. Raw gradients are staged on disk until the full-model norm is known; a second pass applies one shared clip scale before SGD and removes each gradient file after writing its updated weight. This keeps the norm global across all layers. Use `--no-gradient-clipping` to reproduce the earlier unclipped runs. Pass `--learning-rate` and `--max-grad-norm` to select explicit settings.
 
 The preparation step splits large tensors into pieces of up to 32 MiB. It hard-links shards that still contain unsplit tensors, so the original checkpoint and prepared directory must be on the same filesystem. The model, prepared index and experiment paths must be visible at the same absolute paths from the relevant processes.
 
@@ -37,7 +39,7 @@ submit_job /shared/experiments/llama3-70b/jobs/llama-streamed-full-weight-smoke
 
 Provision one server and clients named `site-1` and `site-2`. Run the server parent (SP) and server job (SJ) together in a 64 GiB CPU Slurm allocation with the process server job launcher. Run each client parent (CP) in its own 16 GiB CPU Slurm allocation with scheduler access. `ClientProcessJobLauncher` starts the client job (CJ) as a process in that same allocation. The CJ requests GPU task workers through its CP, which submits them to Slurm. Each worker runs in a separate allocation.
 
-Each worker requests one GPU, 8 GiB of host RAM and 90 minutes in Slurm by default. The validated run used `--gpus-per-node 4` to satisfy the site's minimum allocation. The training script uses one visible GPU. The server and client CPU allocations had a six-hour time limit to allow for three rounds, scheduler waits, and result uploads.
+Each worker requests one GPU, 8 GiB of host RAM and 90 minutes in Slurm by default. The qualification run used `--gpus-per-node 4` and launcher `gpu_count: 4` to satisfy the site's minimum allocation; the generic configuration below uses one for both. The training script uses one visible GPU. The clipped four-round experiment uses 12-hour CPU service allocations to allow for scheduler waits, file I/O and result uploads.
 
 On the server, create a private, disk-backed temporary directory and set these environment variables before starting the parent. The server job inherits them.
 
@@ -50,7 +52,7 @@ mkdir -p -m 700 "$TMPDIR"
 
 Choose a disk-backed filesystem for `TMPDIR`. Two 70B BF16 updates occupy about 282 GB before aggregation. The global checkpoint and its archive each occupy about 141 GB. Allow additional space for the initial checkpoint, client artifacts and in-progress files.
 
-Export `NVFLARE_DENSE_DISK_TASK_TENSORS=1` before starting each CP so its CJ keeps verified task tensors on disk. Merge these settings into each client's `local/resources.json`. Set the client workspace, the compute-reachable host of the CP/CJ allocation, and the Slurm account and GPU partition for that site. See the [Slurm task deployment guide](../../../../docs/user_guide/admin_guide/deployment/slurm_task_launcher.rst#process-cj-on-a-login-node-or-submit-host).
+Export `NVFLARE_DENSE_DISK_TASK_TENSORS=1` and `MALLOC_ARENA_MAX=2` before starting each CP so its CJ keeps verified task tensors on disk and inherits the allocator limit. The clipped experiment also sets the allocator limit in each task worker. Merge these settings into each client's `local/resources.json`. Set the client workspace, the compute-reachable host of the CP/CJ allocation, and the Slurm account and GPU partition for that site. See the [Slurm task deployment guide](../../../../docs/user_guide/admin_guide/deployment/slurm_task_launcher.rst#process-cj-on-a-login-node-or-submit-host).
 
 ```json
 {
@@ -82,7 +84,8 @@ Export `NVFLARE_DENSE_DISK_TASK_TENSORS=1` before starting each CP so its CJ kee
           "account": "my-slurm-account"
         },
         "environment": {
-          "NVFLARE_DENSE_DISK_TASK_TENSORS": "1"
+          "NVFLARE_DENSE_DISK_TASK_TENSORS": "1",
+          "MALLOC_ARENA_MAX": "2"
         }
       }
     }
@@ -134,16 +137,16 @@ Comparison gates are fixed before the run: starting-loss error at most 0.01, sub
 
 ## Runtime changes
 
-NVFlare already provides task execution, disk-backed FedAvg, and disk-backed tensor streaming. The pilot changes carried in this branch avoid read-ahead during checkpoint header scans, keep verified task artifacts as lazy references, advise the kernel to drop cached streaming pages, and release settled stream task handles. The two environment variables are process-level pilot switches. The page-cache switch is read when the streaming module loads, so set it only on the server for this example. The example uses internal lazy-tensor types and is tied to this branch.
+NVFlare already provides task execution, disk-backed FedAvg, and disk-backed tensor streaming. The pilot changes carried in this branch avoid read-ahead during checkpoint header scans, keep verified task artifacts as lazy references, advise the kernel to drop cached streaming pages, and release settled stream task handles. The two environment variables are process-level pilot switches. The page-cache switch is read when the streaming module loads, so set it only on the server for this example. The example uses internal lazy-tensor types and is tied to this branch. The four-round lazy-only ablation completed at the same memory caps, so the other three patches were not required for this workload. This does not measure each patch's individual benefit or prove a long-run memory bound.
 
-`job.py` uses the Process coordinator support from [PR #5771](https://github.com/NVIDIA/NVFlare/pull/5771).
+`job.py` uses the Process coordinator support from [PR #5771](https://github.com/NVIDIA/NVFlare/pull/5771). [PR #5952](https://github.com/NVIDIA/NVFlare/pull/5952) separately addresses disk-backed CJ result upload; it overlaps the result side of this pilot switch but not worker-input staging. The pinned experiments here do not incorporate that PR.
 
 ## Automated validation and remaining scope
 
-The dedicated `streamed-llama-tests` job in `.github/workflows/premerge.yml` explicitly selects the slow integration file and affected tensor/runtime unit tests. [The full workflow passed](https://github.com/YuanTingHsieh/NVFlare/actions/runs/46752028198); its focused job passed 116 cases. [The strengthened-test follow-up](https://github.com/YuanTingHsieh/NVFlare/actions/runs/46768731848/job/143078888749) also passed all 116 in 95.04 seconds. The [actual 70B runtime workflow](https://github.com/YuanTingHsieh/NVFlare/actions/runs/46796307368) passed; its [focused job](https://github.com/YuanTingHsieh/NVFlare/actions/runs/46796307368/job/143172352378) passed 116 cases in 117.42 seconds. The [three-step-source focused job](https://github.com/YuanTingHsieh/NVFlare/actions/runs/46988960749/job/143850491562) passed all 117 tests in 97.82 seconds. Full-workflow status is recorded in the JSON evidence.
+The dedicated `streamed-llama-tests` job explicitly selects the slow integration file and affected tensor/runtime unit tests. [The pinned-source focused job](https://github.com/YuanTingHsieh/NVFlare/actions/runs/47230071294/job/144698933117) passed all **121 cases in 157.49 seconds**. The local affected suite passed 120 with one Linux-only RSS skip on macOS. [The full pre-merge workflow](https://github.com/YuanTingHsieh/NVFlare/actions/runs/47230071294) passed after retrying an apt-download timeout; earlier CI results are retained in the JSON evidence.
 
 The pretrained 8B reference was rerun with the checked CLI: it reproduced a 4.7642428% relative update error and passed all gates. Tiny-model tests cover the padded scorer against Transformers, FP32 autograd with split block tiles, BF16 loss reduction, and three-round aggregation and restore. Header parsing has 15 malformed-header/offset cases. The Linux RSS regression checks the kernel high-water mark and retained anonymous memory.
 
 Operational logs and manifests are retained separately in a private evidence archive. Public JSON excludes internal hostnames, paths and model weights. The legacy wheel, script copy and pilot-only README are removed from the branch tip; earlier artifacts remain in Git history. Upstream main was merged rather than rebasing published history.
 
-Still open: stable multi-round 70B training and its unresolved failure cause; more than three 70B rounds with allocator limits and exact allocation-site attribution; a complete four-patch 70B ablation; more clients, data and local steps; multi-GPU training; other 70B launch paths; worker timeout/preemption, dropout, restart/resume, full-disk and corrupted-tile recovery. The two memory switches remain environment variables, the example uses private lazy-reference APIs, and no upstream PR is open.
+Still open: useful dense optimisation despite BF16 quantisation; representative data and broader evaluation; longer-run training stability and memory bounds, plus exact allocator-site attribution; individual memory benefits of each framework patch; more clients and local steps; multi-GPU training; other launch paths; timeout/preemption, dropout, restart/resume, full-disk and corrupt-tile recovery. The pilot switches and private tensor APIs still need upstream preparation. This experimental trainer has no separate upstream PR; related result-upload work is in #5952.

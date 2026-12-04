@@ -2,7 +2,128 @@
 
 [Usage and deployment](README.md).
 
-## Three-round pipeline validation: training remains unstable
+## Four-round clipped federated validation
+
+Both campaigns use Meta Llama 3 70B base revision `c82494877ce7f6d7d317c56ec081328e382c72fe`, all **70,553,706,496 BF16 parameters**, two clients, four rounds and one local SGD step per client per round. The learning rate is `0.00003`, with global L2 gradient clipping at 10, no momentum and no FP32 master weights.
+
+| Runtime | Trainer | NVFlare duration (h:m:s) | Base training loss | Final / Transformers |
+| --- | --- | --- | ---: | ---: |
+| Full branch, four pilot changes | `bd9625776` | 4:51:44 | 3.788794 | 3.763741 |
+| Main 11061 + lazy artifacts only | `bd9625776` | 4:27:30 | 3.788794 | 3.763741 |
+
+| Measurement | Full branch | Lazy only |
+| --- | ---: | ---: |
+| Incoming-global mean loss before round 1 local updates | 3.78897 | 3.78897 |
+| Incoming-global mean loss before round 2 local updates | 3.78409 | 3.78409 |
+| Incoming-global mean loss before round 3 local updates | 3.76924 | 3.76924 |
+| Incoming-global mean loss before round 4 local updates | 3.76905 | 3.76905 |
+| After round 4 / independent Transformers | 3.763741 | 3.763741 |
+
+The full-branch trainer and framework are byte-pinned to `bd9625776`. The ablation uses the identical trainer file with framework base `11061cc6c` plus only the four-line lazy artifact return; the other three pilot patches are absent. Module and trainer SHA256 values are retained in the JSON. Both use `MALLOC_ARENA_MAX=2` in the server, client coordinators and workers. These are separate exact sources, not a claim that the ablation ran on unmodified main.
+
+| Independent scoring group | Base | Full-branch final | Lazy-only final |
+| --- | ---: | ---: | ---: |
+| Two training prompts | 3.788794 | 3.763741 | 3.763741 |
+| Two related template holdouts | 3.858811 | 3.833897 | 3.833897 |
+| Four varied synthetic texts | 2.706160 | 2.698782 | 2.698782 |
+
+Ordinary Transformers independently loads and scores the complete restored model in a separate GPU allocation with 256 GiB host RAM. The tiled scorer independently checks the eight same texts; the maximum per-prompt difference passed the preselected 0.05 limit. These synthetic texts do not establish generalisation or downstream usefulness.
+
+### BF16 changes and clipping cost
+
+| Round / client | Raw gradient norm | Clip scale | Changed local BF16 values | Fraction of all weights | Local step / clipping pass (min) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 / site-1 | 78.790525 | 0.126919 | 474,207 | 0.000672% | 15.99 / 7.92 |
+| 1 / site-2 | 80.479304 | 0.124256 | 494,120 | 0.000700% | 15.81 / 7.77 |
+| 2 / site-1 | 79.691550 | 0.125484 | 472,977 | 0.000670% | 16.81 / 8.31 |
+| 2 / site-2 | 82.452201 | 0.121282 | 486,935 | 0.000690% | 16.81 / 8.33 |
+| 3 / site-1 | 80.602334 | 0.124066 | 466,497 | 0.000661% | 15.53 / 7.65 |
+| 3 / site-2 | 83.891191 | 0.119202 | 482,341 | 0.000684% | 16.35 / 8.12 |
+| 4 / site-1 | 80.772932 | 0.123804 | 465,191 | 0.000659% | 15.78 / 7.74 |
+| 4 / site-2 | 85.762440 | 0.116601 | 473,739 | 0.000671% | 15.86 / 7.78 |
+
+**Most stored BF16 values do not change.** These exact local counts cover all updated tiles; unchanged embedding tiles are carried forward with zero changes. Whole-model gradients and full-weight transport do not imply every stored value moves. This quantisation limits the practical interpretation even if loss falls.
+
+| Exact final global comparison against base | Values compared | Changed values | Fraction changed | Decoder blocks with any change |
+| --- | ---: | ---: | ---: | ---: |
+| Full branch | 70,553,706,496 | 501,497 | 0.000711% | 80/80 |
+| Lazy only | 70,553,706,496 | 501,497 | 0.000711% | 80/80 |
+
+The final comparison reads every original/restored BF16 parameter in bounded 32 MiB chunks, not just the earlier sampled rows. It counts the final cumulative difference against the base after four rounds, not the sum of local changes across steps. Per-tensor counts and the checker source are retained privately; public JSON retains aggregates, all 80 block counts and the helper hash.
+
+Across the eight full-branch tasks, the forward phase took **2.79-2.96 min**, backward/gradient staging **5.07-5.58 min**, and clipping/update **7.65-8.33 min**. Total local steps took **15.53-16.81 min**. Startup, input verification, artifact finalisation and transfer are outside that local-step timer.
+
+Per task, raw-gradient writes, raw-gradient reads, original-weight reads during the clipping pass and updated-weight writes each covered **139.11-139.13 GB** of tensor payloads. Raw-gradient writing and the two clipping-pass reads are additional logical I/O relative to the unclipped hook path. This is not a physical disk-traffic measurement; OS caching remains. Peak files owned by the local step were **139.15-139.16 GB**, including gradients and output weights as they coexist. Deleting gradients tile by tile avoids retaining two complete extra copies. Input artifacts, other model copies and filesystem overhead are excluded. There is no controlled clipped/unclipped wall-time benchmark.
+
+### Four-round server memory and topology
+
+| Runtime / round | First / peak / last SP+SJ anonymous RAM (GiB) |
+| --- | --- |
+| Full branch / 1 | 0.568 / 1.095 / 0.994 |
+| Full branch / 2 | 1.026 / 1.157 / 0.986 |
+| Full branch / 3 | 1.001 / 1.173 / 1.033 |
+| Full branch / 4 | 1.064 / 1.200 / 1.017 |
+| Lazy only / 1 | 0.995 / 4.617 / 2.618 |
+| Lazy only / 2 | 2.618 / 5.074 / 2.696 |
+| Lazy only / 3 | 2.696 / 5.906 / 2.635 |
+| Lazy only / 4 | 2.635 / 4.385 / 2.714 |
+
+These are like-for-like, whole-allocation anonymous-memory samples every five seconds, with complete coverage flags for all four rounds. Total charged memory, file cache and per-process measures remain separate in the JSON. The 64 GiB server, 16 GiB CP+CJ and 8 GiB task-worker host caps were retained; anonymous usage alone does not validate smaller caps or physical-RAM requirements.
+
+All roles run as native Python processes. SP and SJ share one CPU allocation via `ServerProcessJobLauncher`. Each CP and CJ share their own CPU allocation via `ClientProcessJobLauncher`; `SlurmTaskLauncher` creates a separate GPU task allocation. The separate CPU allocations were packed onto one physical compute node, with independent Slurm limits. Allocation IDs are not node IDs. No NVFlare parent, job, driver or trainer runs on the login node. Each task reserved four GB300 GPUs to meet site policy and used one. Shared-storage concurrency makes runtimes descriptive, not a controlled speed comparison.
+
+The lazy-only federation completing at the same caps establishes that the other three pilot patches were not required for this tested workload. It does not measure each patch's individual memory benefit or prove a long-run bound. Unmodified main with only the allocator setting still failed the first worker block under the 8 GiB cap, as recorded below.
+
+Every round passed a 32,768-value sampled FedAvg check against distinct client results. Both final outputs restored to all 723 original tensor names/shapes/dtypes and loaded in Transformers. The complete numerical records are in `clipped_federated_campaigns` in the JSON; [the report](pilot-report.pdf) presents the setup, storage method, timings, quantisation and memory comparison.
+
+Still open: practical dense optimisation despite BF16 quantisation, representative data/evaluation, more clients and local steps, multi-GPU training, other launch paths, longer-run training stability and memory attribution/bounds, and worker timeout/preemption, dropout, restart/resume, full-disk and corrupted-tile recovery. The two environment switches/private APIs need upstream preparation; no separate upstream PR for this experimental trainer is claimed.
+
+## Recorded 70B optimizer controls
+
+These controls use the original Meta Llama 3 70B base checkpoint (70,553,706,496 BF16 parameters), plain SGD without momentum, and learning rate `0.00003`. They are recorded in `optimizer_controls_70b` in [validation-results.json](validation-results.json).
+
+| Three consecutive single-client steps | Before | After step 1 | After step 2 | After step 3 |
+| --- | ---: | ---: | ---: | ---: |
+| Streamed `DenseStep` | 3.709729 | 3.610143 | 3.460987 | 3.318090 |
+| Ordinary Transformers | 3.705616 | 3.618292 | 3.471949 | 3.323894 |
+
+Both related template holdouts also improved. The streamed helper used source `25788abda` with runtime `1432eed85`; it completed in 32m09s. Ordinary Transformers loaded the complete model across two GB300 GPUs with 256 GiB host RAM and completed in 2m01s. This is qualitative trajectory agreement, not a per-parameter 70B equivalence check or a controlled speed comparison.
+
+Ordinary Transformers manual two-client FedAvg used the same two training prompts, independent full-weight local updates from each global model, and a BF16 full-weight mean. No NVFlare, network transport or offloading was used. The initial mean training loss was **3.788794**.
+
+| Four-round reference | After round 1 | After round 2 | After round 3 | After round 4 |
+| --- | ---: | ---: | ---: | ---: |
+| BF16, unclipped | 3.690845 | 3.515054 | 5.511676 | 9.259950 |
+| BF16, clip 80 | 3.692089 | 3.550537 | 3.591136 | 3.446537 |
+| FP32 masters, unclipped | 3.695682 | 3.476865 | 3.664437 | 3.845020 |
+| FP32 masters, clip 80 | 3.694354 | 3.531241 | 3.538876 | 3.404954 |
+
+The unclipped reference reproduces the third-update loss increase without NVFlare, so NVFlare is not necessary for the instability. FP32 master weights alone did not fix this setting. This does not establish that every numerical difference in the streamed trajectory has been explained.
+
+An eight-round threshold sweep on this same 70B model then tested BF16 clipping at 40, 20, 10 and 1, plus FP32 masters with clipping at 10. BF16 clipping at **10** produced mean losses **3.775628, 3.771058, 3.767087, 3.763460, 3.754112, 3.742464, 3.729716, 3.708233**: all eight rounds decreased. Masters plus clip 10 also decreased each round, ending at **3.672601**. Clip 40, 20 and 1 were not monotonic; their full results are retained in the JSON. Norm 10 was selected after this sweep. These are ordinary-Transformers manual FedAvg results, not eight NVFlare rounds.
+
+## Related upstream task-result work
+
+[PR #5952](https://github.com/NVIDIA/NVFlare/pull/5952), checked at head `9b1d42fc7`, directly overlaps the result-upload half of this pilot's lazy-artifact switch. It keeps verified task-result files independently owned through CJ upload, respects consumers requesting materialized tensors, and handles cleanup/recovery. It uses a dedicated local file reference rather than this pilot's `_LazyRef` shortcut. Its lazy artifact path applies to results only; worker inputs still materialize as ordinary tensors. It therefore does not replace the input-side change exercised by this streamed trainer.
+
+The PR's reported Linux qualification used an earlier revision with 579 synthetic tensors totalling 27.51 GiB in CPU POC runs. Its rebased head adds local regression and compatibility checks; the full-payload qualification was not repeated after rebase. It does not claim 70B GPU training. The two pinned 70B campaigns here do not incorporate that PR. A future integration should reuse its result-upload design rather than propose the pilot's result-side shortcut independently. No upstream PR for this experimental training branch is claimed.
+
+## Task-artifact memory isolation at 70B
+
+Unmodified main `11061cc6c` with `MALLOC_ARENA_MAX=2` on server, client coordinators and GPU workers failed the **8 GiB worker host-RAM limit** during the first forward block. Both workers reported Slurm host OOM before any clipped update completed. This is a failed run, separate from the rising-loss question.
+
+A controlled four-case probe read the complete 4,653-piece 70B artifact, then ran embedding and three forward blocks. Only the artifact tensor-return choice and allocator setting varied. The lazy case preserved descriptor and checksum validation and returned disk references instead of ordinary tensors; the other three pilot patches were absent.
+
+| Artifact mode | Allocator arenas | Anonymous CPU RAM after blocks 1 / 2 / 3 (GiB) |
+| --- | --- | --- |
+| Ordinary tensors | Default | 3.12 / 4.72 / 6.31 |
+| Ordinary tensors | 2 | 3.11 / 4.70 / 6.30 |
+| Lazy disk references | Default | 1.40 / 1.40 / 1.40 |
+| Lazy disk references | 2 | 1.39 / 1.39 / 1.39 |
+
+All four probes completed. This isolates accumulation in the ordinary-tensor artifact path during staging; the allocator setting did not resolve it. It includes no backward pass, completed training step, network transfer or aggregation. It does not by itself prove which patches are needed for a complete federation. See `task_artifact_gpu_staging_70b` in the numerical evidence.
+
+## Earlier unclipped three-round pipeline runs
 
 Two clients completed three full-weight BF16 FedAvg rounds on Meta Llama 3 70B at `--learning-rate 0.00003`, using the job and runtime from commit [`1432eed85`](https://github.com/YuanTingHsieh/NVFlare/commit/1432eed85fcf6e1ad787ab8ae7de7d15032bcd6f). The trainer uses unclipped SGD with updates written directly to BF16 weights; it keeps no momentum or FP32 master copy. The source includes upstream main through `dae3f31b0`. Relative to the preceding 0.0003 case, the only trainer change is its default rate; each export passed the selected rate explicitly. The follow-up also used server-only `MALLOC_ARENA_MAX=2`, as evaluated independently in the memory control below. Client and GPU-worker allocator settings were unchanged.
 
@@ -24,7 +145,7 @@ Standard Transformers scored each prompt separately on the restored full model o
 
 The four varied synthetic texts concern science, arithmetic, geography and English grammar. Eight short texts demonstrate the measured optimisation and scoring behaviour; they do not establish generalisation or downstream usefulness.
 
-In every round, all 32,768 sampled output-projection values exactly matched the mean of the two distinct client results. A separate comparison sampled 10,485,760 values across all 720 decoder tensors; changed samples appeared in 80/80 blocks. These are sampled checks, not assertions about every BF16 element. Numerical evidence is in [validation-results.json](validation-results.json) and [the report](pilot-report.pdf#page=1).
+In every round, all 32,768 sampled output-projection values exactly matched the mean of the two distinct client results. A separate comparison sampled 10,485,760 values across all 720 decoder tensors; changed samples appeared in 80/80 blocks. These are sampled checks, not assertions about every BF16 element. Numerical evidence is in [validation-results.json](validation-results.json) and [the earlier-run summary](pilot-report.pdf#page=7).
 
 The topology remains SP+SJ in one 64 GiB CPU allocation, each CP+CJ in a separate 16 GiB CPU allocation, and separate Slurm GPU task allocations with 8 GiB host caps. No NVFlare parent or job runs on the login node. Each task reserved four GPUs because of the site's minimum and used one. Experiments overlapped on shared storage, so runtimes are descriptive rather than a controlled performance comparison.
 
@@ -49,9 +170,9 @@ Four independent trials used the committed reference CLI from source [`96889871c
 | 0.0003 | 2.108 / 1.158 / 0.943 | 2.113 / 1.076 / 1.215 | 21.62% | Fail |
 | 3e-05 | 3.668 / 3.353 / 3.051 | 3.665 / 3.340 / 3.048 | 6.08% | Pass |
 
-At 0.01 and 0.001, ordinary Transformers also ended above the base loss, confirming that this unclipped BF16 SGD setup can be unstable without offloading or FedAvg. Agreement failed at 0.001 and 0.0003; accumulated BF16 differences may amplify, but an implementation fault is not excluded. At 0.00003, both 8B trajectories improved at every step and passed comparison gates. The 70B federation still worsened, so its cause remains unresolved.
+At 0.01 and 0.001, ordinary Transformers also ended above the base loss, confirming that this unclipped BF16 SGD setup can be unstable without offloading or FedAvg. Agreement failed at 0.001 and 0.0003; accumulated BF16 differences may amplify, but an implementation fault is not excluded. At 0.00003, both 8B trajectories improved at every step and passed comparison gates. The earlier 70B federation still worsened. The subsequent ordinary-Transformers manual 70B FedAvg control above reproduces the third-update rise without NVFlare; the clipped NVFlare campaign is a separate validation.
 
-The two failed comparison gates are preserved, alongside their nonzero CLI exit codes. Completing the diagnostic is not the same as passing every comparison. See [page 5](pilot-report.pdf#page=5) and the full per-step JSON. This experiment does not test federation, held-out quality or the 70B checkpoint.
+The two failed comparison gates are preserved, alongside their nonzero CLI exit codes. Completing the diagnostic is not the same as passing every comparison. See [the reference summary](pilot-report.pdf#page=7) and the full per-step JSON. This experiment does not test federation, held-out quality or the 70B checkpoint.
 
 ## Server memory investigation
 
@@ -59,7 +180,7 @@ The 0.0003 run used the default native allocator. Server-allocation anonymous pe
 
 The subsequent 0.00003 federation used the same server-only setting for three rounds, with memory probes active from startup. Fully sampled server-job round peaks were **round 1: 0.88 / round 2: 0.92 / round 3: 0.99 GiB**. Streamed workers peaked at **2.78 GB GPU reserved**. Observed CP+CJ anonymous host peaks were **5.67 / 5.51 GiB**.
 
-Host reservations were retained. Observed peak total charged server memory, including file cache, was **64.00 GiB** in the 0.00003 run and **64.00 GiB** in the one-round control. File cache can approach the reservation during output archiving. These results do not validate a smaller RAM reservation or behaviour beyond three 70B rounds. The earlier 0.0001 trace missed early round 1; its coverage flags remain in the numerical evidence. Client parent/job host memory exceeded 5 GiB even though GPU-worker reservation was below 5 GB.
+Host reservations were retained. Observed peak total charged server memory, including file cache, was **64.00 GiB** in the 0.00003 run and **64.00 GiB** in the one-round control. File cache can approach the reservation during output archiving. Those earlier results alone do not validate a smaller RAM reservation or behaviour beyond three rounds; the four-round comparison above is separate. The earlier 0.0001 trace missed early round 1; its coverage flags remain in the numerical evidence. Client parent/job host memory exceeded 5 GiB even though GPU-worker reservation was below 5 GB.
 
 A controlled **CPU-only 12-round federation** used a logical 2 GiB tensor collection, two clients, real networking and disk-backed FedAvg. Clients returned the full weights without neural training. Both variants completed 48 payload transfers of 2,147,493,888 bytes each. With the default allocator, per-round server-job anonymous RSS peaks rose from **2.95 to 7.43 GiB**. With server-only `MALLOC_ARENA_MAX=2`, peaks stayed within **0.53–0.63 GiB**. This isolates native allocator behaviour as a major contributor in that workload; exact native allocation sites and longer 70B behaviour remain open.
 
@@ -95,7 +216,7 @@ The lower rate reduced the initial rise. Both runs increased mean loss on the tw
 | 0.01 | 7.92 | 10.02 | 10.95 |
 | 0.001 | 8.61 | 10.75 | 11.96 |
 
-On the same allocation-wide measure, the follow-up peaked about 0.7–1.0 GiB higher per round. In that run the server job's anonymous RSS peaked at 8.21, 10.34, and 11.56 GiB. Its first samples in rounds 2 and 3 were 8.19 and 10.65 GiB, close to the preceding peaks. The server parent stayed below 0.44 GiB. Most growth occurred during checkpoint distribution and client uploads. The allocator investigation above identifies a major contributor in the controlled protocol workload. A trace beyond three 70B rounds with allocator limits remains open. See the [run report](pilot-report.pdf#page=6).
+On the same allocation-wide measure, the follow-up peaked about 0.7–1.0 GiB higher per round. In that run the server job's anonymous RSS peaked at 8.21, 10.34, and 11.56 GiB. Its first samples in rounds 2 and 3 were 8.19 and 10.65 GiB, close to the preceding peaks. The server parent stayed below 0.44 GiB. Most growth occurred during checkpoint distribution and client uploads. The allocator investigation above identifies a major contributor in the controlled protocol workload. Those traces covered three rounds; the new four-round traces above are separate and still cannot establish a lifetime memory bound. See the [run report](pilot-report.pdf#page=6).
 
 ## Pretrained reference and final checkpoint evaluation
 
@@ -122,7 +243,7 @@ Four independent trials started from the same 70,553,706,496-parameter BF16 base
 | 0.0001 | 3.284 | 3.481 |
 | 0.00003 | 3.610 | 3.786 |
 
-The three smaller rates lowered loss on every scored prompt. At 0.001 the local update increased loss before averaging. The 0.0003 and 0.0001 federations did not sustain the first-step improvement; their final losses are preserved above. The 0.00003 federation also finished worse than the base model. No tested rate has yet established stable three-round 70B training.
+The three smaller rates lowered loss on every scored prompt. At 0.001 the local update increased loss before averaging. The 0.0003 and 0.0001 federations did not sustain the first-step improvement; their final losses are preserved above. The 0.00003 federation also finished worse than the base model. None of these unclipped rates established stable three-round 70B training.
 
 The four trials ran concurrently on four NVIDIA GB300 GPUs, with one GPU per trial, and completed in 17m 48s. Each SGD step took about 9m 03s and peaked at 2.78 GB of GPU memory reserved. Process peak RSS ranged from 1.89 to 1.98 GiB, including scoring. These measurements cover this single-client experiment.
 
@@ -135,5 +256,5 @@ python "$example/validate_learning_rate.py" \
   --expected-parameters 70553706496 --result "$work/trial-0.00003.json"
 ```
 
-The scorer loads one transformer block at a time. The scoring batch contains the training prompt and two right-padded held-out prompts, with padding excluded from the loss. It was checked against Transformers on the generated BF16 fixture. See page 4 of the [run report](pilot-report.pdf#page=4) for the reference comparison and learning-rate outcomes. Full numerical results are retained in the JSON evidence.
+The scorer loads one transformer block at a time. The scoring batch contains the training prompt and two right-padded held-out prompts, with padding excluded from the loss. It was checked against Transformers on the generated BF16 fixture. See [report page 4](pilot-report.pdf#page=4) for the newer 70B optimiser controls; the single-step learning-rate outcomes remain here and in the JSON. Full numerical results are retained in the JSON evidence.
 
