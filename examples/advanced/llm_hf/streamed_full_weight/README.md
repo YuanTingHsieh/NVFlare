@@ -4,7 +4,7 @@ This proof of concept runs one full-weight SGD step per client per round and str
 
 The rebased two-client, four-round campaign completed on upstream main `c52b0bb5b` with merged [PR #5952](https://github.com/NVIDIA/NVFlare/pull/5952). Tested source `5d73f4d68` adds the explicit worker-input opt-in and enables both offload modes. Independent training-prompt loss **fell from 3.7888 to 3.7637**. All four sampled FedAvg checks passed, and the final checkpoint loaded in Transformers.
 
-**BF16 update limit.** The final global model differs from the base at 501,497 of 70,553,706,496 values (0.000711%). This experiment measures optimization on short synthetic prompts. See [validation details](VALIDATION.md), [numerical evidence](validation-results.json), and [the report](pilot-report.pdf).
+**BF16 update limit.** The final global model differs from the base at 501,497 of 70,553,706,496 values (0.000711%). This experiment measures optimization on short synthetic prompts and is not a practical fine-tuning result. See [validation details](VALIDATION.md), [numerical evidence](validation-results.json), and [the report](pilot-report.pdf).
 
 ## Prepare and export the job
 
@@ -52,7 +52,7 @@ mkdir -p -m 700 "$TMPDIR"
 Choose a disk-backed filesystem for `TMPDIR`. Two 70B BF16 updates occupy about 282 GB before aggregation. The global checkpoint and its archive each occupy about 141 GB. Allow additional space for the initial checkpoint, client artifacts and in-progress files.
 
 The exported job enables `enable_task_input_disk_offload` for its task worker and
-`enable_task_result_disk_offload` for client-job uploads. Export `MALLOC_ARENA_MAX=2`
+`enable_task_result_disk_offload` for client-job uploads. See the [worker input offload guide](../../../../docs/user_guide/data_scientist_guide/available_recipes.rst#disk-backed-task-worker-inputs). Export `MALLOC_ARENA_MAX=2`
 before starting each client parent. Merge these settings into each client's
 `local/resources.json`. Use the client workspace, the compute-reachable host
 of its CPU allocation, and the Slurm account and GPU partition for that site.
@@ -121,7 +121,7 @@ python -m pytest -q -rs tests/integration_test/slow/llama_streamed_full_weight_t
 
 The slow suite also includes a Linux RSS regression that sends a logical 2 GiB model to two receivers progressing at different speeds for four rounds. It checks that the sender's kernel-recorded peak RSS growth stays below 1 GiB and retained anonymous memory grows by less than 256 MiB between the first and last round. This checks the tensor serialization and disk-consumer path. Network transport and the full server process have separate memory behavior.
 
-This slow integration test requires CPU PyTorch and Transformers 5. Run it separately from main's unit-only pre-merge checks.
+The slow Llama suite requires CPU PyTorch and Transformers 5. Run it separately from main's unit-only pre-merge checks. The fast task-process test is collected by the fast integration runner.
 
 ## Compare independent pretrained BF16 trajectories
 
@@ -153,10 +153,12 @@ in [VALIDATION.md](VALIDATION.md).
 
 ## Automated validation and remaining scope
 
+The current runtime passed the slow Llama suite and offload option tests on Linux, including the 2 GiB RSS regression. See the [Linux CPU test follow-up](VALIDATION.md#linux-cpu-test-follow-up).
+
 The earlier experimental branch ran a dedicated `streamed-llama-tests` job. [The pinned-source focused job](https://github.com/YuanTingHsieh/NVFlare/actions/runs/47230071294/job/144698933117) passed all **121 cases in 157.49 seconds**. The local affected suite passed 120 with one Linux-only RSS skip on macOS. [The full pre-merge workflow](https://github.com/YuanTingHsieh/NVFlare/actions/runs/47230071294) passed after retrying an apt-download timeout; earlier CI results are retained in the JSON evidence.
 
 The pretrained 8B reference was rerun with the checked CLI: it reproduced a 4.7642428% relative update error and passed all gates. Tiny-model tests cover the padded scorer against Transformers, FP32 autograd with split block tiles, BF16 loss reduction, and three-round aggregation and restore. The earlier runtime also included malformed-header/offset tests. The Linux RSS regression checks the kernel high-water mark and retained anonymous memory.
 
 Operational logs and manifests are retained separately in a private evidence archive. Public JSON excludes internal hostnames, paths and model weights. The legacy wheel and pilot-only script copy are absent from the rebased branch. The prior commit records the earlier artifacts. The current branch replays the final experiment on a clean base from upstream main.
 
-Still open: useful dense optimisation despite BF16 quantisation; representative data and broader evaluation; longer-run training stability and memory bounds, plus exact allocator-site attribution; individual memory benefits of each framework patch; more clients and local steps; multi-GPU training; other launch paths; timeout/preemption, dropout, restart/resume, full-disk and corrupt-tile recovery. The example still uses internal tensor types. This experimental trainer has no separate upstream PR; related result-upload work is in #5952.
+Still open: useful dense optimisation despite BF16 quantisation; representative data and broader evaluation; longer-run training stability and memory bounds, plus exact allocator-site attribution; more clients and local steps; multi-GPU training; other launch paths; timeout/preemption, dropout, restart/resume, full-disk and corrupt-tile recovery. The example still uses internal tensor types. The result-upload path is available upstream through #5952.

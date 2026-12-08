@@ -9813,6 +9813,30 @@
       "archive_sha256": "86a86028a074ff06b87a18210c9bfa4784647286fae7802b1b0195708a799681",
       "all_member_sizes_and_sha256_verified": true,
       "model_weight_files_included": false
+    },
+    "launch_path": {
+      "submission": "Direct Slurm submission with sbatch",
+      "nvflare_provisioning": "NVFlare CLI",
+      "uses_aihub_submission": false,
+      "uses_aihub_broker": false
     }
+  },
+  "linux_cpu_followup": {
+    "date": "2026-12-08",
+    "source_commit": "760e1cbc404a327e0d9a3e637c576e286718ebab",
+    "scope": "Full slow Llama suite plus input/result offload configuration tests with the two test files updated in this commit.",
+    "test_file_sha256": {
+      "tests/integration_test/slow/llama_streamed_full_weight_test.py": "9fd896572f21fc1880add4cf6a59947630ee731059343264121440dff3b6283c",
+      "tests/unit_test/private/fed/client/task_execution_test.py": "2a9b0162945f1c81022b79e80450c30d7f8aec0b530500f5c02896818aebded9"
+    },
+    "passed": 31,
+    "deselected": 136,
+    "skipped": 0,
+    "test_elapsed_seconds": 964.72,
+    "linux_rss_regression": "passed",
+    "pytest": "8.4.2",
+    "torch": "2.14.1+cu130",
+    "transformers": "5.19.0",
+    "safetensors": "0.8.0"
   }
 }

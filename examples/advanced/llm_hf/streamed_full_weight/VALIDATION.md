@@ -8,7 +8,7 @@ The rebased two-client, four-round campaign completed on upstream main `c52b0bb5
 
 **BF16 update limit.** The final global model differs from the base at 501,497 of 70,553,706,496 values (0.000711%). This experiment measures optimization on short synthetic prompts. See [numerical evidence](validation-results.json) and [the report](pilot-report.pdf).
 
-The tested source is [`5d73f4d68`](https://github.com/YuanTingHsieh/NVFlare/commit/5d73f4d680fe4aec6e4783cff470579191a4338f). The model revision, prompts, optimizer, topology and resource limits match the earlier clipped setup. The trainer uses one GB300 per Slurm task. All NVFlare roles run in compute allocations. The server and two client CPU allocations shared one physical compute node, with separate Slurm memory limits. The task-lifetime app explicitly requests lazy worker inputs and the #5952 result upload path. Each of the eight steps received 4,653 lazy tensor references, and the verifier observed eight complete CJ pin sets of 4,653 files per set. The prior header, downloader and stream-future pilot patches are absent. Their runtime files match main byte for byte.
+The tested source is [`5d73f4d68`](https://github.com/YuanTingHsieh/NVFlare/commit/5d73f4d680fe4aec6e4783cff470579191a4338f). The model revision, prompts, optimizer, topology and resource limits match the earlier clipped setup. The trainer uses one GB300 per Slurm task. The qualification used direct Slurm submission with `sbatch` and NVFlare CLI provisioning. AIHub submission and broker integration were outside this run. All NVFlare roles run in compute allocations. The server and two client CPU allocations shared one physical compute node, with separate Slurm memory limits. The task-lifetime app explicitly requests lazy worker inputs and the #5952 result upload path. Each of the eight steps received 4,653 lazy tensor references, and the verifier observed eight complete CJ pin sets of 4,653 files per set. The prior header, downloader and stream-future pilot patches are absent. Their runtime files match main byte for byte.
 
 | Loss group | Base | Restored final |
 | --- | ---: | ---: |
@@ -18,13 +18,23 @@ The tested source is [`5d73f4d68`](https://github.com/YuanTingHsieh/NVFlare/comm
 
 Incoming-global training means before rounds 1–4 were **3.78897 / 3.78409 / 3.76924 / 3.76905**. Independent evaluation ran after the fourth update. The tiled scorer agreed within 0.01577 per prompt.
 
-NVFlare duration was **4:05:41 (h:mm:ss)**. Local SGD steps took **15.38–16.10 minutes**. The server allocation’s sampled anonymous peak was **5.30 GiB**. The worker peak was **2.22 GB process RSS** and **3.72 GB PyTorch GPU reserved**. The earlier full-branch job took 4:51:44 and peaked at 1.20 GiB of server anonymous RAM. These runs differ in runtime and storage conditions, so elapsed time alone cannot isolate #5952’s effect. The numerical record keeps allocation charges, file cache and per-round timing and sampling coverage separately.
+NVFlare duration was **4:05:41 (h:mm:ss)**. Local SGD steps took **15.38–16.10 minutes**. The server allocation’s sampled anonymous peak was **5.30 GiB**. The worker peak was **2.22 GB process RSS** and **3.72 GB PyTorch GPU reserved**. The earlier full-branch job took 4:51:44 and peaked at 1.20 GiB of server anonymous RAM. File cache brought charged memory to approximately 64 GiB on the server and 16 GiB on each client allocation. The probes recorded zero OOM kills. These runs differ in runtime and storage conditions, so elapsed time alone cannot isolate #5952’s effect. The numerical record keeps allocation charges, file cache and per-round timing and sampling coverage separately.
 
 Exact comparison of every parameter found changes in 80/80 decoder blocks. Each round matched all 32,768 sampled FedAvg values. All 723 restored tensors loaded in ordinary Transformers.
 
 Recorded local losses, gradient norms, clip scales and change counts match the prior full-branch run exactly. The final prompt scores and exact count of changed values also match.
 
 See `rebased_main_5952_campaign` in the numerical record for per-client clipping and I/O, scorer checks, source hashes and timings. The earlier campaigns remain below for comparison.
+
+## Linux CPU test follow-up
+
+On December 8, 2026, a CPU-only Slurm job ran the complete slow Llama suite
+and the input/result offload configuration tests. All **31 selected cases
+passed**, including the 2 GiB Linux RSS regression. The test used runtime
+`760e1cbc4` with the test updates in this branch. The numerical record includes
+the hashes of both updated test files. The RSS test exercises the tensor
+serializer and disk consumer in isolation. The 70B allocation measurements
+above come from the separate federation.
 
 ## Earlier four-round clipped federated validation
 
@@ -100,7 +110,7 @@ The lazy-only federation completing at the same caps establishes that the other 
 
 Every round passed a 32,768-value sampled FedAvg check against distinct client results. Both final outputs restored to all 723 original tensor names/shapes/dtypes and loaded in Transformers. The complete numerical records are in `clipped_federated_campaigns` in the JSON; [the report](pilot-report.pdf) presents the setup, storage method, timings, quantisation and memory comparison.
 
-Still open: practical dense optimisation despite BF16 quantisation, representative data/evaluation, more clients and local steps, multi-GPU training, other launch paths, longer-run training stability and memory attribution/bounds, and worker timeout/preemption, dropout, restart/resume, full-disk and corrupted-tile recovery. The two environment switches/private APIs need upstream preparation; no separate upstream PR for this experimental trainer is claimed.
+Still open: practical dense optimisation despite BF16 quantisation, representative data/evaluation, more clients and local steps, multi-GPU training, other launch paths, longer-run training stability and memory attribution/bounds, and worker timeout/preemption, dropout, restart/resume, full-disk and corrupted-tile recovery. Those earlier runs used pilot switches and private APIs. See the rebased campaign above for the current setup.
 
 ## Recorded 70B optimizer controls
 
@@ -128,9 +138,7 @@ An eight-round threshold sweep on this same 70B model then tested BF16 clipping 
 
 ## Related upstream task-result work
 
-[PR #5952](https://github.com/NVIDIA/NVFlare/pull/5952), checked at head `9b1d42fc7`, directly overlaps the result-upload half of this pilot's lazy-artifact switch. It keeps verified task-result files independently owned through CJ upload, respects consumers requesting materialized tensors, and handles cleanup/recovery. It uses a dedicated local file reference rather than this pilot's `_LazyRef` shortcut. Its lazy artifact path applies to results only; worker inputs still materialize as ordinary tensors. It therefore does not replace the input-side change exercised by this streamed trainer.
-
-The PR's reported Linux qualification used an earlier revision with 579 synthetic tensors totalling 27.51 GiB in CPU POC runs. Its rebased head adds local regression and compatibility checks; the full-payload qualification was not repeated after rebase. It does not claim 70B GPU training. The older full-branch and lazy-only campaigns predate the merge. The rebased campaign above uses the merged result path and a separate input option. No upstream PR for this experimental training branch is claimed.
+[PR #5952](https://github.com/NVIDIA/NVFlare/pull/5952) merged as `c98c66d72` and is an ancestor of the main revision used for the rebased campaign. It keeps verified task-result files independently owned during client-job upload. The earlier full-branch and lazy-only campaigns used the pilot's result handling. The rebased run enabled the merged #5952 result path and the separate worker-input option. Its verifier observed complete upload pin sets for both clients in all four rounds.
 
 ## Task-artifact memory isolation at 70B
 

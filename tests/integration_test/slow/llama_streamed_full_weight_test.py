@@ -61,7 +61,6 @@ def _fixture_model(directory, torch, transformers, dtype):
 
 def _run_example(script, *args):
     env = {**os.environ, "OMP_NUM_THREADS": "1", "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
-    env.pop("NVFLARE_DENSE_DISK_TASK_TENSORS", None)
     return run_owned_process([sys.executable, str(script), *map(str, args)], cwd=REPO, env=env)
 
 
