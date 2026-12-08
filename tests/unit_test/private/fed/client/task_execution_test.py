@@ -78,15 +78,16 @@ def test_alias_timeout_and_specs_are_inert_snapshots():
     assert plan.executors[0].result_wait_timeout == 12
 
 
+@pytest.mark.parametrize("field", ["enable_task_input_disk_offload", "enable_task_result_disk_offload"])
 @pytest.mark.parametrize("enabled", [None, False, True])
-def test_disk_result_opt_in_reaches_the_managed_executor(tmp_path, enabled):
+def test_tensor_disk_opt_in_reaches_the_managed_executor(tmp_path, field, enabled):
     config = _config()
     if enabled is not None:
-        config["enable_task_result_disk_offload"] = enabled
+        config[field] = enabled
     plan = prepare_task_execution(config)
-    assert plan.enable_task_result_disk_offload is (enabled is True)
+    assert getattr(plan, field) is (enabled is True)
     configurator = _configure(tmp_path, config)
-    assert configurator.executors[0].executor.enable_task_result_disk_offload is (enabled is True)
+    assert getattr(configurator.executors[0].executor, field) is (enabled is True)
 
 
 @pytest.mark.parametrize("enabled", [None, 0, 1, "true", [], {}])

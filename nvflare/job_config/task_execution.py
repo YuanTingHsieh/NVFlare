@@ -81,6 +81,7 @@ class TaskExecutionConfig:
     executors: tuple[TaskExecutorConfig, ...]
     compute_component_ids: frozenset[str] = frozenset()
     enable_task_result_disk_offload: bool = False
+    enable_task_input_disk_offload: bool = False
 
 
 def _timeout(name, value):
@@ -135,6 +136,9 @@ def prepare_task_execution(client_config):
     disk_results = client_config.get("enable_task_result_disk_offload", False)
     if not isinstance(disk_results, bool):
         raise ValueError("enable_task_result_disk_offload must be bool")
+    disk_inputs = client_config.get("enable_task_input_disk_offload", False)
+    if not isinstance(disk_inputs, bool):
+        raise ValueError("enable_task_input_disk_offload must be bool")
     for name in ("task_execution", "task_launcher"):
         if name in client_config:
             raise ValueError(f"{name} is site configuration; jobs cannot select it")
@@ -145,6 +149,8 @@ def prepare_task_execution(client_config):
         ):
             raise ValueError("TaskWorkerExecutor is framework-managed; select execution_lifetime='task'")
     if lifetime == ExecutionLifetime.JOB:
+        if disk_inputs:
+            raise ValueError("enable_task_input_disk_offload requires execution_lifetime='task'")
         if disk_results:
             raise ValueError("enable_task_result_disk_offload requires execution_lifetime='task'")
         return None
@@ -210,7 +216,12 @@ def prepare_task_execution(client_config):
                 result_timeout,
             )
         )
-    return TaskExecutionConfig(tuple(plans), frozenset(compute_ids), disk_results)
+    return TaskExecutionConfig(
+        tuple(plans),
+        frozenset(compute_ids),
+        enable_task_result_disk_offload=disk_results,
+        enable_task_input_disk_offload=disk_inputs,
+    )
 
 
 def reject_job_gpu_reservation(meta, site_name):
