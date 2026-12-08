@@ -2,9 +2,9 @@
 
 This proof of concept runs one full-weight SGD step per client per round and streams the complete BF16 model through disk-backed FedAvg. Numerical results for the reference comparison, checkpoint evaluations, learning-rate sweep, and earlier federated campaigns are recorded in [validation-results.json](validation-results.json).
 
-The earlier pinned trainer/runtime `bd9625776` completed a two-client, four-round 70B campaign with global clipping at norm 10 and learning rate `0.00003`. Independent final training-prompt loss **fell from 3.7888 to 3.7637**. A matched four-round ablation retained only lazy task-artifact loading on main `11061cc6c`; both use the same trainer.
+The rebased two-client, four-round campaign completed on upstream main `c52b0bb5b` with merged [PR #5952](https://github.com/NVIDIA/NVFlare/pull/5952). Tested source `5d73f4d68` adds the explicit worker-input opt-in and enables both offload modes. Independent training-prompt loss **fell from 3.7888 to 3.7637**. All four sampled FedAvg checks passed, and the final checkpoint loaded in Transformers.
 
-**BF16 update limit:** only 0.00066-0.00070% of values changed per client step. The final global model differs from the base at 501,497 of 70,553,706,496 values (0.00071%). This is a narrow experiment on two short prompts, with severe update quantisation; it is not a practical fine-tuning or generalisation result. See [validation details](VALIDATION.md), [numerical evidence](validation-results.json), and [the report](pilot-report.pdf).
+**BF16 update limit.** The final global model differs from the base at 501,497 of 70,553,706,496 values (0.000711%). This experiment measures optimization on short synthetic prompts. See [validation details](VALIDATION.md), [numerical evidence](validation-results.json), and [the report](pilot-report.pdf).
 
 ## Prepare and export the job
 
@@ -157,6 +157,6 @@ The earlier experimental branch ran a dedicated `streamed-llama-tests` job. [The
 
 The pretrained 8B reference was rerun with the checked CLI: it reproduced a 4.7642428% relative update error and passed all gates. Tiny-model tests cover the padded scorer against Transformers, FP32 autograd with split block tiles, BF16 loss reduction, and three-round aggregation and restore. The earlier runtime also included malformed-header/offset tests. The Linux RSS regression checks the kernel high-water mark and retained anonymous memory.
 
-Operational logs and manifests are retained separately in a private evidence archive. Public JSON excludes internal hostnames, paths and model weights. The legacy wheel, script copy and pilot-only README are removed from the branch tip; earlier artifacts remain in Git history. The current branch replays the final experiment on a clean base from upstream main.
+Operational logs and manifests are retained separately in a private evidence archive. Public JSON excludes internal hostnames, paths and model weights. The legacy wheel and pilot-only script copy are absent from the rebased branch. The prior commit records the earlier artifacts. The current branch replays the final experiment on a clean base from upstream main.
 
 Still open: useful dense optimisation despite BF16 quantisation; representative data and broader evaluation; longer-run training stability and memory bounds, plus exact allocator-site attribution; individual memory benefits of each framework patch; more clients and local steps; multi-GPU training; other launch paths; timeout/preemption, dropout, restart/resume, full-disk and corrupt-tile recovery. The example still uses internal tensor types. This experimental trainer has no separate upstream PR; related result-upload work is in #5952.
