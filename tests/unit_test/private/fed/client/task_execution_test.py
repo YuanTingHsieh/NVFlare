@@ -81,7 +81,7 @@ def test_alias_timeout_and_specs_are_inert_snapshots():
 @pytest.mark.parametrize("field", ["enable_task_input_disk_offload", "enable_task_result_disk_offload"])
 @pytest.mark.parametrize("enabled", [None, False, True])
 def test_tensor_disk_opt_in_reaches_the_managed_executor(tmp_path, field, enabled):
-    config = _config()
+    config = _config(params_exchange_format="pytorch", server_expected_format="pytorch")
     if enabled is not None:
         config[field] = enabled
     plan = prepare_task_execution(config)
@@ -105,6 +105,32 @@ def test_tensor_disk_opt_in_rejects_non_boolean_values(field, enabled):
 def test_tensor_disk_opt_in_requires_task_lifetime(field):
     with pytest.raises(ValueError, match=f"{field} requires execution_lifetime='task'"):
         prepare_task_execution({"execution_lifetime": "job", field: True})
+
+
+@pytest.mark.parametrize(
+    "trainer_format,wire_format,transfer,expected",
+    [
+        ("pytorch", "numpy", "FULL", "requires native PyTorch exchange"),
+        ("numpy", "pytorch", "FULL", "requires native PyTorch exchange"),
+        ("pytorch", "pytorch", "DIFF", "requires params_transfer_type='FULL'"),
+    ],
+)
+def test_lazy_task_input_rejects_tensor_conversion_and_automatic_diff(trainer_format, wire_format, transfer, expected):
+    config = _config(
+        params_exchange_format=trainer_format, server_expected_format=wire_format, params_transfer_type=transfer
+    )
+    assert not prepare_task_execution(config).enable_task_input_disk_offload
+    config["enable_task_input_disk_offload"] = True
+    with pytest.raises(ValueError, match=expected):
+        prepare_task_execution(config)
+
+
+def test_lazy_task_input_rejects_non_client_api_executor():
+    config = _statistics_config()
+    assert not prepare_task_execution(config).enable_task_input_disk_offload
+    config["enable_task_input_disk_offload"] = True
+    with pytest.raises(ValueError, match="requires a ClientAPIExecutor"):
+        prepare_task_execution(config)
 
 
 @pytest.mark.parametrize("mode", ["external_process", "attach"])

@@ -2,6 +2,23 @@
 
 [Usage and deployment](README.md).
 
+The experiment branch now takes both offload options from upstream main
+`f864cd1af` ([#6015](https://github.com/NVIDIA/NVFlare/pull/6015), which includes
+the earlier result-upload change [#5952](https://github.com/NVIDIA/NVFlare/pull/5952)
+in its base). The 70B Slurm measurements below and in the PDF refer to the
+specific source commits listed for each run.
+
+## Verification after merging #6015
+
+A tiny BF16 Llama checkpoint was prepared and exported with the Slurm
+configuration. The export configured two clients and four rounds with
+task-lifetime execution, native PyTorch full-weight exchange, and both
+offload options. The task-worker configuration, artifact and protocol tests
+and the real Process-worker round trip passed all 309 selected cases.
+On macOS, all 10 applicable slow Llama tests passed, including three-round
+BF16 aggregation and checkpoint restore. The Linux-only RSS regression was
+skipped.
+
 ## Four rounds on main with #5952
 
 The rebased two-client, four-round campaign completed on upstream main `c52b0bb5b` with merged [PR #5952](https://github.com/NVIDIA/NVFlare/pull/5952). Tested source `5d73f4d68` adds the explicit worker-input opt-in and enables both offload modes. Independent training-prompt loss **fell from 3.7888 to 3.7637**. All four sampled FedAvg checks passed, and the final checkpoint loaded in Transformers.

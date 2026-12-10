@@ -19,6 +19,7 @@ import math
 from dataclasses import dataclass
 from typing import Optional
 
+from nvflare.client.config import ExchangeFormat, TransferType
 from nvflare.fuel.common.excepts import ConfigError
 from nvflare.fuel.utils.class_utils import ModuleScanner, get_class_path_from_config
 from nvflare.fuel.utils.component_builder import ConfigType
@@ -192,6 +193,16 @@ def prepare_task_execution(client_config):
         if path not in SUPPORTED_TASK_EXECUTORS:
             raise ValueError(f"executor {path!r} is not supported by this task profile; use job lifetime")
         args = task_constructor_args(config)
+        if disk_inputs:
+            if path != CLIENT_API_EXECUTOR_PATH:
+                raise ValueError("enable_task_input_disk_offload requires a ClientAPIExecutor")
+            if (
+                args.get("params_exchange_format") != ExchangeFormat.PYTORCH
+                or args.get("server_expected_format") != ExchangeFormat.PYTORCH
+            ):
+                raise ValueError("enable_task_input_disk_offload requires native PyTorch exchange on client and server")
+            if args.get("params_transfer_type", TransferType.FULL) != TransferType.FULL:
+                raise ValueError("enable_task_input_disk_offload requires params_transfer_type='FULL'")
         result_timeout = None
         worker_components = serialization_components
         if path == CLIENT_API_EXECUTOR_PATH:

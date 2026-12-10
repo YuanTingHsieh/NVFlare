@@ -2,7 +2,14 @@
 
 This proof of concept runs one full-weight SGD step per client per round and streams the complete BF16 model through disk-backed FedAvg. Numerical results for the reference comparison, checkpoint evaluations, learning-rate sweep, and earlier federated campaigns are recorded in [validation-results.json](validation-results.json).
 
-The rebased two-client, four-round campaign completed on upstream main `c52b0bb5b` with merged [PR #5952](https://github.com/NVIDIA/NVFlare/pull/5952). Tested source `5d73f4d68` adds the explicit worker-input opt-in and enables both offload modes. Independent training-prompt loss **fell from 3.7888 to 3.7637**. All four sampled FedAvg checks passed, and the final checkpoint loaded in Transformers.
+This branch uses the merged NVFlare input and result offload options from
+[PR #6015](https://github.com/NVIDIA/NVFlare/pull/6015) and
+[PR #5952](https://github.com/NVIDIA/NVFlare/pull/5952). The Slurm job export enables both.
+
+The recorded two-client, four-round campaign used source `5d73f4d68`, which
+combined merged #5952 with the earlier implementation of the worker-input
+option. Independent training-prompt loss **fell from 3.7888 to 3.7637**. All
+four sampled FedAvg checks passed, and the final checkpoint loaded in Transformers.
 
 **BF16 update limit.** The final global model differs from the base at 501,497 of 70,553,706,496 values (0.000711%). This experiment measures optimization on short synthetic prompts and is not a practical fine-tuning result. See [validation details](VALIDATION.md), [numerical evidence](validation-results.json), and [the report](pilot-report.pdf).
 
@@ -52,7 +59,9 @@ mkdir -p -m 700 "$TMPDIR"
 Choose a disk-backed filesystem for `TMPDIR`. Two 70B BF16 updates occupy about 282 GB before aggregation. The global checkpoint and its archive each occupy about 141 GB. Allow additional space for the initial checkpoint, client artifacts and in-progress files.
 
 The exported job enables `enable_task_input_disk_offload` for its task worker and
-`enable_task_result_disk_offload` for client-job uploads. See the [worker input offload guide](../../../../docs/user_guide/data_scientist_guide/available_recipes.rst#disk-backed-task-worker-inputs). Export `MALLOC_ARENA_MAX=2`
+`enable_task_result_disk_offload` for client-job uploads. The CJ and its task
+worker must see the same job workspace at the same filesystem path. See the
+[worker input offload guide](../../../../docs/user_guide/data_scientist_guide/available_recipes.rst#disk-backed-task-worker-inputs). Export `MALLOC_ARENA_MAX=2`
 before starting each client parent. Merge these settings into each client's
 `local/resources.json`. Use the client workspace, the compute-reachable host
 of its CPU allocation, and the Slurm account and GPU partition for that site.
@@ -138,27 +147,24 @@ Both implementations start from the same BF16 checkpoint and take independent, c
 Comparison gates are fixed before the run: starting-loss error at most 0.01, subsequent loss differences at most 0.10, and cumulative update error at most 10% at every step. The command writes `--result` even when a numerical gate fails and then exits with status 1. These gates measure agreement, separately from whether either trajectory improves. The tiny-model CI regression checks three steps against a separate Transformers replay and verifies that comparison leaves reference weights unchanged. Stable 8B trajectories alone cannot exclude optimizer sensitivity or a fault specific to 70B.
 
 
-## Runtime changes
+## NVFlare runtime
 
 The job uses NVFlare's task workers, disk-backed tensor streaming and FedAvg.
 [PR #5771](https://github.com/NVIDIA/NVFlare/pull/5771) provides Process
-coordinator support for Slurm task workers. [PR #5952](https://github.com/NVIDIA/NVFlare/pull/5952)
-provides disk-backed result uploads with separate file ownership. This branch
-adds a task worker input opt-in for the block-wise trainer. Its references
-borrow the verified input files while the worker is running.
-
-The experiment uses the current main versions of the tensor header reader,
-downloader and StreamFuture. Earlier runs and their pilot patches are recorded
-in [VALIDATION.md](VALIDATION.md).
+coordinator support for Slurm task workers. The worker-input references borrow
+verified input files for the current attempt. The result upload keeps its own
+file ownership after the worker exits. The framework code comes from upstream
+main through `f864cd1af`, which merged #6015. Earlier runs and their pilot
+patches are recorded in [VALIDATION.md](VALIDATION.md).
 
 ## Automated validation and remaining scope
 
-The current runtime passed the slow Llama suite and offload option tests on Linux, including the 2 GiB RSS regression. See the [Linux CPU test follow-up](VALIDATION.md#linux-cpu-test-follow-up).
+The post-#5952 runtime passed the slow Llama suite and offload option tests on Linux, including the 2 GiB RSS regression. See the [Linux CPU test follow-up](VALIDATION.md#linux-cpu-test-follow-up).
 
 The earlier experimental branch ran a dedicated `streamed-llama-tests` job. [The pinned-source focused job](https://github.com/YuanTingHsieh/NVFlare/actions/runs/47230071294/job/144698933117) passed all **121 cases in 157.49 seconds**. The local affected suite passed 120 with one Linux-only RSS skip on macOS. [The full pre-merge workflow](https://github.com/YuanTingHsieh/NVFlare/actions/runs/47230071294) passed after retrying an apt-download timeout; earlier CI results are retained in the JSON evidence.
 
 The pretrained 8B reference was rerun with the checked CLI: it reproduced a 4.7642428% relative update error and passed all gates. Tiny-model tests cover the padded scorer against Transformers, FP32 autograd with split block tiles, BF16 loss reduction, and three-round aggregation and restore. The earlier runtime also included malformed-header/offset tests. The Linux RSS regression checks the kernel high-water mark and retained anonymous memory.
 
-Operational logs and manifests are retained separately in a private evidence archive. Public JSON excludes internal hostnames, paths and model weights. The legacy wheel and pilot-only script copy are absent from the rebased branch. The prior commit records the earlier artifacts. The current branch replays the final experiment on a clean base from upstream main.
+Operational logs and manifests are retained separately in a private evidence archive. Public JSON excludes internal hostnames, paths and model weights.
 
-Still open: useful dense optimisation despite BF16 quantisation; representative data and broader evaluation; longer-run training stability and memory bounds, plus exact allocator-site attribution; more clients and local steps; multi-GPU training; other launch paths; timeout/preemption, dropout, restart/resume, full-disk and corrupt-tile recovery. The example still uses internal tensor types. The result-upload path is available upstream through #5952.
+Still open: useful dense optimisation despite BF16 quantisation; representative data and broader evaluation; longer-run training stability and memory bounds, plus exact allocator-site attribution; more clients and local steps; multi-GPU training; other launch paths; timeout/preemption, dropout, restart/resume, full-disk and corrupt-tile recovery. The example still uses internal tensor types.
