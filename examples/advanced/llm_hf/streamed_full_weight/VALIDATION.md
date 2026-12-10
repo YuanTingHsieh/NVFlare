@@ -28,11 +28,20 @@ The rebased two-client, four-round campaign completed on upstream main `c52b0bb5
 
 The tested source is [`5d73f4d68`](https://github.com/YuanTingHsieh/NVFlare/commit/5d73f4d680fe4aec6e4783cff470579191a4338f). The model revision, prompts, optimizer, topology and resource limits match the earlier clipped setup. The trainer uses one GB300 per Slurm task. The qualification used direct Slurm submission with `sbatch` and NVFlare CLI provisioning. AIHub submission and broker integration were outside this run. All NVFlare roles run in compute allocations. The server and two client CPU allocations shared one physical compute node, with separate Slurm memory limits. The task-lifetime app explicitly requests lazy worker inputs and the #5952 result upload path. Each of the eight steps received 4,653 lazy tensor references, and the verifier observed eight complete CJ pin sets of 4,653 files per set. The prior header, downloader and stream-future pilot patches are absent. Their runtime files match main byte for byte.
 
-| Loss group | Base | Restored final |
+The Hugging Face base checkpoint is
+[meta-llama/Meta-Llama-3-70B](https://huggingface.co/meta-llama/Meta-Llama-3-70B).
+Each client repeats one synthetic training text per round. Site 1 uses an
+apple instruction and response, and site 2 uses a carrot instruction and
+response. Labels are the next tokens in the full text, including the
+instruction and response. Each text has 15 tokens. Reported loss is
+cross-entropy in nats per token. The independent evaluator averages the
+per-text losses within each set.
+
+| Texts evaluated | Base | Restored final |
 | --- | ---: | ---: |
-| Training prompts | 3.788794 | 3.763741 |
-| Related prompts | 3.858811 | 3.833897 |
-| Varied synthetic texts | 2.706160 | 2.698782 |
+| 2 training texts about apple and carrot | 3.788794 | 3.763741 |
+| 2 texts using the same template about banana and broccoli | 3.858811 | 3.833897 |
+| 4 other synthetic texts on science, arithmetic, geography and grammar | 2.706160 | 2.698782 |
 
 Incoming-global training means before rounds 1–4 were **3.78897 / 3.78409 / 3.76924 / 3.76905**. Independent evaluation ran after the fourth update. The tiled scorer agreed within 0.01577 per prompt.
 
@@ -241,7 +250,7 @@ Additional component evidence:
 - Metadata-only reads of 4,653 synthetic sparse 32 MiB files produced file-cache peaks of **581.64 MiB** with native mmap scanning and **15.88 MiB** with bounded reads. This is a header-reader ablation, not a four-patch 70B ablation. The RSS regression does not enable the page-cache switch; it does not show that all four patches are required.
 - Eight-round concurrent serializer/consumer probes stayed approximately flat at completed-round samples with cache advice both off and on. That component workload did not reproduce full-server multi-GiB retention.
 
-Anonymous RSS, whole-allocation anonymous memory, file cache and GPU reservations are different measures. See [the memory comparison](pilot-report.pdf#page=4). The optional Linux/glibc allocator setting applies before server Python startup; it was not enabled in the 0.0003 three-round case.
+Anonymous RSS, whole-allocation anonymous memory, file cache and GPU reservations are different measures. See [the memory breakdown](pilot-report.pdf#page=5). The optional Linux/glibc allocator setting applies before server Python startup; it was not enabled in the 0.0003 three-round case.
 
 ## Earlier baseline at 0.01
 
