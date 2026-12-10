@@ -9888,5 +9888,31 @@
       "enable_task_input_disk_offload": true,
       "enable_task_result_disk_offload": true
     }
+  },
+  "linux_6015_followup": {
+    "date": "2026-12-10",
+    "source_commit": "fd59a6f55819ba3ce9777f123d2c9bfe819069bb",
+    "upstream_main_commit": "f864cd1af5f2a6a0935b8dd6fabdc349704b4d11",
+    "scope": "CPU-only Slurm run of the slow Llama suite and input/result offload configuration checks using the exact branch source.",
+    "selection": [
+      "tests/integration_test/slow/llama_streamed_full_weight_test.py",
+      "tests/unit_test/private/fed/client/task_execution_test.py"
+    ],
+    "k_filter": "llama_streamed_full_weight or tensor_disk_opt_in",
+    "test_file_sha256": {
+      "tests/integration_test/slow/llama_streamed_full_weight_test.py": "9fd896572f21fc1880add4cf6a59947630ee731059343264121440dff3b6283c",
+      "tests/unit_test/private/fed/client/task_execution_test.py": "2c8af3d7572a6f473077b1958cf28f8c69d781a3f5d694e08baae986b815789d"
+    },
+    "source_archive_sha256": "57f3d16bd723f45cb978e0a9a011ec963c1613a9c4999b92696754e073c73580",
+    "passed": 31,
+    "deselected": 140,
+    "skipped": 0,
+    "test_elapsed_seconds": 989.73,
+    "slurm_elapsed": "00:17:21",
+    "linux_rss_regression": "passed",
+    "torch": "2.14.1+cu130",
+    "transformers": "5.19.0",
+    "safetensors": "0.8.0",
+    "pytest": "8.4.2"
   }
 }

@@ -20,6 +20,12 @@ BF16 aggregation and checkpoint restore. The Linux-only RSS regression was
 skipped. The [numerical record](validation-results.json) lists the test
 selections, outcomes and source file hashes in `post_merge_6015_checks`.
 
+A CPU-only Slurm job on the exact merged source `fd59a6f55` also passed all
+**31 selected Linux cases**, including the 2 GiB tensor-streaming RSS
+regression. The test session took 989.73 seconds. The
+`linux_6015_followup` JSON entry records the source archive, test hashes and
+suite selection.
+
 ## Four rounds on main with #5952
 
 The rebased two-client, four-round campaign completed on upstream main `c52b0bb5b` with merged [PR #5952](https://github.com/NVIDIA/NVFlare/pull/5952). Tested source `5d73f4d68` adds the explicit worker-input opt-in and enables both offload modes. Independent training-prompt loss **fell from 3.7888 to 3.7637**. All four sampled FedAvg checks passed, and the final checkpoint loaded in Transformers.
