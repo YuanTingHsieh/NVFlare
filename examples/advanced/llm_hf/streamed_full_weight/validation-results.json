@@ -9824,7 +9824,7 @@
   "linux_cpu_followup": {
     "date": "2026-12-08",
     "source_commit": "760e1cbc404a327e0d9a3e637c576e286718ebab",
-    "scope": "Full slow Llama suite plus input/result offload configuration tests with the two test files updated in this commit.",
+    "scope": "Full slow Llama suite plus input/result offload configuration tests. The framework checkout used source_commit and overlaid the two test files from test_source_commit.",
     "test_file_sha256": {
       "tests/integration_test/slow/llama_streamed_full_weight_test.py": "9fd896572f21fc1880add4cf6a59947630ee731059343264121440dff3b6283c",
       "tests/unit_test/private/fed/client/task_execution_test.py": "2a9b0162945f1c81022b79e80450c30d7f8aec0b530500f5c02896818aebded9"
@@ -9837,6 +9837,56 @@
     "pytest": "8.4.2",
     "torch": "2.14.1+cu130",
     "transformers": "5.19.0",
-    "safetensors": "0.8.0"
+    "safetensors": "0.8.0",
+    "test_source_commit": "fc79f52834992d3d3654b46003a35533fb4ab0b7"
+  },
+  "post_merge_6015_checks": {
+    "date": "2026-12-10",
+    "source_commit": "13c309513c7d58985f44f9b9e7c97cd1e11e3779",
+    "upstream_main_commit": "f864cd1af5f2a6a0935b8dd6fabdc349704b4d11",
+    "platform": "macOS",
+    "scope": "Local task-worker checks, a tiny BF16 Llama CPU simulation, and a Slurm job export using a tiny checkpoint.",
+    "test_file_sha256": {
+      "tests/integration_test/fast/task_execution_process_test.py": "4237dc45399cdeac21a2d3ea66ba318466169f22be22ddc485cc27b44db0b141",
+      "tests/integration_test/slow/llama_streamed_full_weight_test.py": "9fd896572f21fc1880add4cf6a59947630ee731059343264121440dff3b6283c",
+      "tests/unit_test/private/fed/client/task_execution_test.py": "2c8af3d7572a6f473077b1958cf28f8c69d781a3f5d694e08baae986b815789d",
+      "tests/unit_test/private/fed/task_worker/protocol_test.py": "f84f6328b0ca3f156cae80aca9b5e59fdbf7ccdfa64e78bd939104dada4aedc0",
+      "tests/unit_test/private/fed/task_worker/tensor_artifacts_test.py": "e3f94c7047b9710b422b6cc388a47fce05a609c58a4aa2579a41b5dc85200875"
+    },
+    "task_worker_tests": {
+      "selection": [
+        "tests/unit_test/private/fed/client/task_execution_test.py",
+        "tests/unit_test/private/fed/task_worker/protocol_test.py",
+        "tests/unit_test/private/fed/task_worker/tensor_artifacts_test.py",
+        "tests/integration_test/fast/task_execution_process_test.py::test_lazy_worker_inputs_can_round_trip_through_disk_backed_result_upload"
+      ],
+      "passed": 309,
+      "failed": 0,
+      "skipped": 0,
+      "test_elapsed_seconds": 13.62
+    },
+    "slow_llama_tests": {
+      "selection": [
+        "tests/integration_test/slow/llama_streamed_full_weight_test.py"
+      ],
+      "passed": 10,
+      "failed": 0,
+      "skipped": 1,
+      "skipped_case": "test_lazy_tensor_stream_rss_stays_below_model_size",
+      "skip_reason": "RSS outcome check reads Linux procfs",
+      "test_elapsed_seconds": 198.4
+    },
+    "slurm_job_export": {
+      "status": "passed",
+      "model": "tiny BF16 Llama fixture",
+      "min_clients": 2,
+      "num_rounds": 4,
+      "execution_lifetime": "task",
+      "params_exchange_format": "pytorch",
+      "server_expected_format": "pytorch",
+      "params_transfer_type": "FULL",
+      "enable_task_input_disk_offload": true,
+      "enable_task_result_disk_offload": true
+    }
   }
 }

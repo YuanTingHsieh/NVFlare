@@ -10,14 +10,15 @@ specific source commits listed for each run.
 
 ## Verification after merging #6015
 
-A tiny BF16 Llama checkpoint was prepared and exported with the Slurm
+At source `13c309513`, a tiny BF16 Llama checkpoint was prepared and exported with the Slurm
 configuration. The export configured two clients and four rounds with
 task-lifetime execution, native PyTorch full-weight exchange, and both
 offload options. The task-worker configuration, artifact and protocol tests
 and the real Process-worker round trip passed all 309 selected cases.
 On macOS, all 10 applicable slow Llama tests passed, including three-round
 BF16 aggregation and checkpoint restore. The Linux-only RSS regression was
-skipped.
+skipped. The [numerical record](validation-results.json) lists the test
+selections, outcomes and source file hashes in `post_merge_6015_checks`.
 
 ## Four rounds on main with #5952
 
@@ -48,8 +49,9 @@ See `rebased_main_5952_campaign` in the numerical record for per-client clipping
 On December 8, 2026, a CPU-only Slurm job ran the complete slow Llama suite
 and the input/result offload configuration tests. All **31 selected cases
 passed**, including the 2 GiB Linux RSS regression. The test used runtime
-`760e1cbc4` with the test updates in this branch. The numerical record includes
-the hashes of both updated test files. The RSS test exercises the tensor
+`760e1cbc4` with the two test files recorded at `fc79f5283`. The
+`linux_cpu_followup` JSON entry pins the hashes to that test-file revision.
+The RSS test exercises the tensor
 serializer and disk consumer in isolation. The 70B allocation measurements
 above come from the separate federation.
 
