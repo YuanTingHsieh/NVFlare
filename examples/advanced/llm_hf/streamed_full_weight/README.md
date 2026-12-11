@@ -6,12 +6,17 @@ This branch uses the merged NVFlare input and result offload options from
 [PR #6015](https://github.com/NVIDIA/NVFlare/pull/6015) and
 [PR #5952](https://github.com/NVIDIA/NVFlare/pull/5952). The Slurm job export enables both.
 
-The recorded two-client, four-round campaign used source `5d73f4d68`, which
-combined merged #5952 with the earlier implementation of the worker-input
-option. Independent training-prompt loss **fell from 3.7888 to 3.7637**. All
-four sampled FedAvg checks passed, and the final checkpoint loaded in Transformers.
+The matched two-client, four-round campaign completed on the merged runtime
+at `fd59a6f55`. Independent Transformers scoring of the two training texts
+went from **3.7888 to 3.7637**. All four sampled FedAvg checks passed, and
+the final checkpoint loaded in Transformers.
 
-**BF16 update limit.** The final global model differs from the base at 501,497 of 70,553,706,496 values (0.000711%). This experiment measures optimization on short synthetic prompts and is not a practical fine-tuning result. See [validation details](VALIDATION.md), [numerical evidence](validation-results.json), and [the report](pilot-report.pdf).
+**BF16 update limit.** The final global model differs from the base at
+501,497 of 70,553,706,496 stored values
+(0.000711%).
+This experiment measures optimization on short synthetic texts. See
+[validation details](VALIDATION.md), [numerical evidence](validation-results.json),
+and [the report](pilot-report.pdf).
 
 ## Prepare and export the job
 

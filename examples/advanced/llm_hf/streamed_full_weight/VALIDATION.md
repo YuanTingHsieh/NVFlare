@@ -26,7 +26,41 @@ regression. The test session took 989.73 seconds. The
 `linux_6015_followup` JSON entry records the source archive, test hashes and
 suite selection.
 
-## Four rounds on main with #5952
+## Four rounds with merged input and result offload
+
+The matched 70B experiment completed at `fd59a6f55` using upstream main
+`f864cd1af`, with merged #6015 for worker inputs and #5952 for CJ result
+uploads. Two clients ran four full-weight FedAvg rounds using the same
+checkpoint, synthetic training texts, task-mode topology, BF16 SGD,
+learning rate `0.00003` and global gradient clipping at 10 as the earlier run.
+Slurm placed the three CPU coordinator allocations on one compute node
+and all eight workers on GB300 GPU nodes. Each task requested four GPUs
+and 8 GiB of host RAM and used one GPU.
+
+| Measurement | Merged runtime `fd59a6f55` | Prototype-input run `5d73f4d68` |
+| --- | ---: | ---: |
+| Transformers training-text loss, base → final | 3.788794 → 3.763741 | 3.788794 → 3.763741 |
+| NVFlare duration (h:mm:ss) | 4:16:25 | 4:05:41 |
+| Mean server round (minutes) | 62.65 | 60.07 |
+| Mean local step per worker (minutes) | 15.72 | 15.70 |
+| Server allocation peak anonymous memory (GiB) | 5.48 | 5.30 |
+| Worker peak CPU process RSS (GB) | 2.18 | 2.22 |
+| Peak PyTorch GPU reservation (GB) | 3.72 | 3.72 |
+
+The incoming-checkpoint training-text means were
+3.78897 / 3.78409 / 3.76924 / 3.76905 for rounds 1 through 4. Each round matched all
+32,768 sampled FedAvg values. All 723 restored tensors loaded in Transformers.
+The final checkpoint changed 501,497 of
+70,553,706,496 stored BF16 values across
+80/80 decoder blocks.
+
+The concurrent Linux RSS job used a separate Slurm allocation on the
+same CPU node during the beginning of round 1. The timings reflect each
+run's observed scheduler and storage conditions. See
+`merged_main_6015_campaign` in the [numerical record](validation-results.json)
+for per-round timing, sampled memory coverage, source hashes and evaluation scores.
+
+## Earlier 70B run with the prototype input option
 
 The rebased two-client, four-round campaign completed on upstream main `c52b0bb5b` with merged [PR #5952](https://github.com/NVIDIA/NVFlare/pull/5952). Tested source `5d73f4d68` adds the explicit worker-input opt-in and enables both offload modes. Independent training-prompt loss **fell from 3.7888 to 3.7637**. All four sampled FedAvg checks passed, and the final checkpoint loaded in Transformers.
 
