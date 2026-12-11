@@ -33,9 +33,12 @@ The matched 70B experiment completed at `fd59a6f55` using upstream main
 uploads. Two clients ran four full-weight FedAvg rounds using the same
 checkpoint, synthetic training texts, task-mode topology, BF16 SGD,
 learning rate `0.00003` and global gradient clipping at 10 as the earlier run.
-Slurm placed the three CPU coordinator allocations on one compute node
-and all eight workers on GB300 GPU nodes. Each task requested four GPUs
-and 8 GiB of host RAM and used one GPU.
+Both sites ran on the same Slurm cluster. The login node was used to submit
+and monitor jobs. Slurm placed the server and both client coordinators in
+three separate CPU allocations on one compute node. The eight task-mode
+workers ran in separate GB300 GPU allocations. Each task requested four GPUs
+and 8 GiB of host RAM and used one GPU. The [deployment diagram](pilot-report.pdf#page=2)
+shows the measured setup and a proposed two-cluster deployment.
 
 | Measurement | Merged runtime `fd59a6f55` | Prototype-input run `5d73f4d68` |
 | --- | ---: | ---: |
@@ -56,7 +59,9 @@ The final checkpoint changed 501,497 of
 
 The concurrent Linux RSS job used a separate Slurm allocation on the
 same CPU node during the beginning of round 1. The timings reflect each
-run's observed scheduler and storage conditions. See
+run's observed scheduler and storage conditions. The [timing tables](pilot-report.pdf#page=3)
+show server round wall time and the separately timed local training steps.
+GPU idle time was not measured. See
 `merged_main_6015_campaign` in the [numerical record](validation-results.json)
 for per-round timing, sampled memory coverage, source hashes and evaluation scores.
 
